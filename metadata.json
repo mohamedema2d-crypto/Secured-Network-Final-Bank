@@ -1,0 +1,6 @@
+{
+  "name": "CST304 Secured Network Study Hub",
+  "description": "Bilingual interactive study platform, self-test quizzes, and persistent 120-minute exam simulator built from the CST304 Secured Network question bank (118 questions & 6 diagrams).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

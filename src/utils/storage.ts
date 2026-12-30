@@ -1,0 +1,264 @@
+import type { AccentPalette, ExamSession, LanguageMode, SessionResult, ThemeMode } from '../types';
+
+const KEYS = {
+  theme: 'cst304_theme_v2',
+  accent: 'cst304_accent_v1',
+  language: 'cst304_lang_v2',
+  bookmarks: 'cst304_bookmarks_v1',
+  studiedIds: 'cst304_studied_v1',
+  activeExam: 'cst304_active_exam_v1',
+  lastResult: 'cst304_last_result_v1',
+  history: 'cst304_history_v1',
+  mistakes: 'cst304_mistakes_v1',
+  notes: 'cst304_notes_v1',
+  daily: 'cst304_daily_v1',
+  sound: 'cst304_sound_v1',
+} as const;
+
+function safeRead<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeWrite<T>(key: string, value: T): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadTheme(): ThemeMode {
+  const saved = safeRead<string>(KEYS.theme, 'light');
+  if (saved === 'dark') return 'dark';
+  if (saved === 'paper') return 'paper';
+  return 'light';
+}
+
+export function saveTheme(theme: ThemeMode): void {
+  safeWrite(KEYS.theme, theme);
+}
+
+export function loadAccent(): AccentPalette {
+  const saved = safeRead<string>(KEYS.accent, 'cobalt');
+  if (saved === 'emerald' || saved === 'indigo' || saved === 'amber') return saved;
+  return 'cobalt';
+}
+
+export function saveAccent(accent: AccentPalette): void {
+  safeWrite(KEYS.accent, accent);
+}
+
+export function loadLanguage(): LanguageMode {
+  const saved = safeRead<string>(KEYS.language, 'bilingual');
+  if (saved === 'en' || saved === 'ar') return saved;
+  return 'bilingual';
+}
+
+export function saveLanguage(lang: LanguageMode): void {
+  safeWrite(KEYS.language, lang);
+}
+
+export function loadBookmarks(): string[] {
+  const list = safeRead<unknown>(KEYS.bookmarks, []);
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+}
+
+export function saveBookmarks(ids: string[]): void {
+  safeWrite(KEYS.bookmarks, ids);
+}
+
+export function loadStudiedIds(): string[] {
+  const list = safeRead<unknown>(KEYS.studiedIds, []);
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+}
+
+export function saveStudiedIds(ids: string[]): void {
+  safeWrite(KEYS.studiedIds, ids);
+}
+
+export function loadMistakes(): string[] {
+  const list = safeRead<unknown>(KEYS.mistakes, []);
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+}
+
+export function saveMistakes(ids: string[]): void {
+  safeWrite(KEYS.mistakes, ids);
+}
+
+export function loadNotes(): Record<string, string> {
+  const map = safeRead<unknown>(KEYS.notes, {});
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return {};
+  return map as Record<string, string>;
+}
+
+export function saveNotes(notes: Record<string, string>): void {
+  safeWrite(KEYS.notes, notes);
+}
+
+export interface DailyProgress {
+  date: string; // YYYY-MM-DD
+  count: number;
+  streak: number;
+  goal: number;
+}
+
+export function getTodayKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getYesterdayKey(now = new Date()): string {
+  const prev = new Date(now);
+  prev.setDate(prev.getDate() - 1);
+  return getTodayKey(prev);
+}
+
+export function loadDailyProgress(): DailyProgress {
+  const today = getTodayKey();
+  const yesterday = getYesterdayKey();
+  const saved = safeRead<Partial<DailyProgress> | null>(KEYS.daily, null);
+  const goal = typeof saved?.goal === 'number' && saved.goal >= 5 ? saved.goal : 15;
+  if (!saved || typeof saved.date !== 'string') {
+    return { date: today, count: 0, streak: 0, goal };
+  }
+  if (saved.date === today) {
+    return {
+      date: today,
+      count: typeof saved.count === 'number' ? saved.count : 0,
+      streak: typeof saved.streak === 'number' ? saved.streak : 0,
+      goal,
+    };
+  }
+  if (saved.date === yesterday && (saved.count ?? 0) > 0) {
+    return {
+      date: today,
+      count: 0,
+      streak: typeof saved.streak === 'number' ? saved.streak : 0,
+      goal,
+    };
+  }
+  return { date: today, count: 0, streak: 0, goal };
+}
+
+export function bumpDailyProgress(current: DailyProgress, amount = 1): DailyProgress {
+  const today = getTodayKey();
+  const baseCount = current.date === today ? current.count : 0;
+  const nextCount = baseCount + amount;
+  const nextStreak =
+    current.date === today && baseCount > 0
+      ? current.streak
+      : current.date === today || current.date === getYesterdayKey()
+        ? Math.max(1, current.streak + (baseCount === 0 ? 1 : 0))
+        : 1;
+  const next: DailyProgress = {
+    date: today,
+    count: nextCount,
+    streak: nextStreak,
+    goal: current.goal,
+  };
+  safeWrite(KEYS.daily, next);
+  return next;
+}
+
+export function saveDailyGoal(current: DailyProgress, goal: number): DailyProgress {
+  const next = { ...current, goal: Math.max(5, Math.min(118, goal)) };
+  safeWrite(KEYS.daily, next);
+  return next;
+}
+
+export function loadSoundEnabled(): boolean {
+  return safeRead<boolean>(KEYS.sound, true);
+}
+
+export function saveSoundEnabled(enabled: boolean): void {
+  safeWrite(KEYS.sound, enabled);
+}
+
+export function loadActiveExam(): ExamSession | null {
+  const exam = safeRead<ExamSession | null>(KEYS.activeExam, null);
+  if (
+    !exam ||
+    typeof exam !== 'object' ||
+    !Array.isArray(exam.questionIds) ||
+    exam.questionIds.length === 0 ||
+    typeof exam.endsAt !== 'number'
+  ) {
+    return null;
+  }
+  return exam;
+}
+
+export function saveActiveExam(exam: ExamSession | null): void {
+  if (!exam) {
+    try {
+      window.localStorage.removeItem(KEYS.activeExam);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  safeWrite(KEYS.activeExam, exam);
+}
+
+export function loadLastResult(): SessionResult | null {
+  const res = safeRead<SessionResult | null>(KEYS.lastResult, null);
+  if (!res || !Array.isArray(res.questionIds)) return null;
+  return res;
+}
+
+export function saveLastResult(result: SessionResult | null): void {
+  if (!result) {
+    try {
+      window.localStorage.removeItem(KEYS.lastResult);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  safeWrite(KEYS.lastResult, result);
+}
+
+export interface HistorySummary {
+  id: string;
+  mode: 'exam' | 'self-test';
+  title: string;
+  percentage: number;
+  earned: number;
+  total: number;
+  submittedAt: number;
+}
+
+export function loadHistory(): HistorySummary[] {
+  const list = safeRead<unknown>(KEYS.history, []);
+  return Array.isArray(list) ? (list as HistorySummary[]).slice(0, 12) : [];
+}
+
+export function appendHistory(entry: HistorySummary): HistorySummary[] {
+  const current = loadHistory().filter((item) => item.id !== entry.id);
+  const next = [entry, ...current].slice(0, 12);
+  safeWrite(KEYS.history, next);
+  return next;
+}
+
+export function clearAllProgress(): void {
+  try {
+    window.localStorage.removeItem(KEYS.bookmarks);
+    window.localStorage.removeItem(KEYS.studiedIds);
+    window.localStorage.removeItem(KEYS.activeExam);
+    window.localStorage.removeItem(KEYS.lastResult);
+    window.localStorage.removeItem(KEYS.history);
+    window.localStorage.removeItem(KEYS.mistakes);
+    window.localStorage.removeItem(KEYS.notes);
+    window.localStorage.removeItem(KEYS.daily);
+  } catch {
+    // ignore
+  }
+}
