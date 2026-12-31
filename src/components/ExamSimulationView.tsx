@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  CircleDot,
   Clock,
   Flag,
   LayoutGrid,
@@ -26,6 +27,7 @@ import {
   isQuestionAnswered,
 } from '../utils/examLogic';
 import { BilingualText } from './BilingualText';
+import { BubbleSheet, getObjectiveQuestionCount } from './BubbleSheet';
 import examDatacenterZoneImg from '../assets/images/exam_datacenter_zone_1798579087403.jpg';
 
 interface ExamSimulationViewProps {
@@ -57,6 +59,7 @@ export function ExamSimulationView({
   const [warningBanner, setWarningBanner] = useState<'thirty' | 'five' | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(false);
+  const [panelTab, setPanelTab] = useState<'bubble' | 'grid'>('bubble');
 
   const examRef = useRef<ExamSession | null>(activeExam);
   examRef.current = activeExam;
@@ -539,25 +542,31 @@ export function ExamSimulationView({
     onUpdateExam({ ...activeExam, doneIds: nextDone });
   };
 
-  const setTFAnswer = (val: boolean) => {
+  const setTFAnswerById = (questionId: string, val: boolean) => {
+    const existing = activeExam.responses[questionId];
     onUpdateExam({
       ...activeExam,
       responses: {
         ...activeExam.responses,
-        [currentId]: { ...currentResp, tfAnswer: val },
+        [questionId]: { ...existing, tfAnswer: val },
       },
     });
   };
 
-  const setMCQAnswer = (label: 'A' | 'B' | 'C' | 'D') => {
+  const setMCQAnswerById = (questionId: string, label: 'A' | 'B' | 'C' | 'D') => {
+    const existing = activeExam.responses[questionId];
     onUpdateExam({
       ...activeExam,
       responses: {
         ...activeExam.responses,
-        [currentId]: { ...currentResp, mcqAnswer: label },
+        [questionId]: { ...existing, mcqAnswer: label },
       },
     });
   };
+
+  const setTFAnswer = (val: boolean) => setTFAnswerById(currentId, val);
+
+  const setMCQAnswer = (label: 'A' | 'B' | 'C' | 'D') => setMCQAnswerById(currentId, label);
 
   const setShortText = (text: string) => {
     onUpdateExam({
@@ -568,6 +577,9 @@ export function ExamSimulationView({
       },
     });
   };
+
+  const objectiveCount = getObjectiveQuestionCount(activeExam.questionIds);
+  const effectivePanelTab: 'bubble' | 'grid' = objectiveCount === 0 ? 'grid' : panelTab;
 
   // Dynamic section ranges built from actual session question types
   const sections: { title: string; indices: number[] }[] = [];
@@ -731,13 +743,33 @@ export function ExamSimulationView({
         </div>
 
         <div className="flex items-center gap-2">
+          {objectiveCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setPanelTab('bubble');
+                setShowMobileNav(true);
+              }}
+              className="lg:hidden inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/45 bg-brand-soft px-3 py-2 text-xs font-semibold text-brand cursor-pointer"
+            >
+              <CircleDot className="h-3.5 w-3.5" />
+              <span className={language !== 'en' ? 'font-arabic' : ''}>
+                {language !== 'en' ? 'بابل شيت' : 'Bubble'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setShowMobileNav(true)}
+            onClick={() => {
+              setPanelTab('grid');
+              setShowMobileNav(true);
+            }}
             className="lg:hidden inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
           >
             <LayoutGrid className="h-4 w-4" />
-            {language !== 'en' ? 'الأسئلة' : 'Navigator'}
+            <span className={language !== 'en' ? 'font-arabic' : ''}>
+              {language !== 'en' ? 'الأسئلة' : 'Map'}
+            </span>
           </button>
 
           <button
@@ -752,7 +784,7 @@ export function ExamSimulationView({
       </div>
 
       {/* Main 2-column layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_275px] gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5 items-start">
         {/* Question Area */}
         <motion.article
           key={currentId}
@@ -942,16 +974,66 @@ export function ExamSimulationView({
           </div>
         </motion.article>
 
-        {/* Desktop Navigator Sidebar */}
-        <aside className="hidden lg:block clean-card rounded-2xl p-5 sticky top-20">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-3">
-            {language !== 'en' ? 'خريطة الأسئلة' : 'Question Navigator'}
-          </h2>
-          {renderNavigatorGrid()}
+        {/* Desktop Bubble Sheet / Navigator Sidebar */}
+        <aside className="hidden lg:block clean-card rounded-2xl p-4 sticky top-20 space-y-3">
+          {objectiveCount > 0 ? (
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--bg-subtle)] p-1">
+              <button
+                type="button"
+                onClick={() => setPanelTab('bubble')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  effectivePanelTab === 'bubble'
+                    ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <CircleDot className="h-3.5 w-3.5" />
+                <span className={language !== 'en' ? 'font-arabic' : ''}>
+                  {language !== 'en' ? 'بابل شيت' : 'Bubble Sheet'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanelTab('grid')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  effectivePanelTab === 'grid'
+                    ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className={language !== 'en' ? 'font-arabic' : ''}>
+                  {language !== 'en' ? 'خريطة الأسئلة' : 'Navigator'}
+                </span>
+              </button>
+            </div>
+          ) : (
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              {language !== 'en' ? 'خريطة الأسئلة' : 'Question Navigator'}
+            </h2>
+          )}
+
+          {effectivePanelTab === 'bubble' ? (
+            <BubbleSheet
+              questionIds={activeExam.questionIds}
+              responses={activeExam.responses}
+              currentIndex={currentIdx}
+              language={language}
+              mode="exam"
+              flaggedIds={activeExam.flaggedIds}
+              doneIds={doneIds}
+              maxHeightClass="max-h-[calc(100vh-240px)]"
+              onJump={goTo}
+              onSelectTF={(qId, val) => setTFAnswerById(qId, val)}
+              onSelectMCQ={(qId, label) => setMCQAnswerById(qId, label)}
+            />
+          ) : (
+            renderNavigatorGrid()
+          )}
         </aside>
       </div>
 
-      {/* Mobile Navigator Drawer */}
+      {/* Mobile Bubble Sheet / Navigator Drawer */}
       <AnimatePresence>
         {showMobileNav && (
           <motion.div
@@ -966,22 +1048,83 @@ export function ExamSimulationView({
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 40, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-5 max-h-[80vh] overflow-y-auto space-y-4"
+              className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 max-h-[85vh] overflow-y-auto space-y-4 shadow-2xl"
             >
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  {language !== 'en' ? 'خريطة الأسئلة' : 'Question Navigator'}
+              <div className="flex items-center justify-between gap-2">
+                <h2
+                  dir={language !== 'en' ? 'rtl' : 'ltr'}
+                  className={`text-base font-bold text-[var(--text-primary)] ${
+                    language !== 'en' ? 'font-arabic' : ''
+                  }`}
+                >
+                  {effectivePanelTab === 'bubble'
+                    ? language !== 'en'
+                      ? 'ورقة البابل شيت'
+                      : 'Bubble Sheet'
+                    : language !== 'en'
+                      ? 'خريطة الأسئلة'
+                      : 'Question Navigator'}
                 </h2>
                 <button
                   type="button"
                   onClick={() => setShowMobileNav(false)}
                   aria-label="Close navigator"
-                  className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              {renderNavigatorGrid()}
+
+              {objectiveCount > 0 && (
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--bg-subtle)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setPanelTab('bubble')}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                      effectivePanelTab === 'bubble'
+                        ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <CircleDot className="h-3.5 w-3.5" />
+                    <span className={language !== 'en' ? 'font-arabic' : ''}>
+                      {language !== 'en' ? 'بابل شيت' : 'Bubble Sheet'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPanelTab('grid')}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                      effectivePanelTab === 'grid'
+                        ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    <span className={language !== 'en' ? 'font-arabic' : ''}>
+                      {language !== 'en' ? 'خريطة الأسئلة' : 'Navigator'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {effectivePanelTab === 'bubble' ? (
+                <BubbleSheet
+                  questionIds={activeExam.questionIds}
+                  responses={activeExam.responses}
+                  currentIndex={currentIdx}
+                  language={language}
+                  mode="exam"
+                  flaggedIds={activeExam.flaggedIds}
+                  doneIds={doneIds}
+                  maxHeightClass="max-h-[58vh]"
+                  onJump={goTo}
+                  onSelectTF={(qId, val) => setTFAnswerById(qId, val)}
+                  onSelectMCQ={(qId, label) => setMCQAnswerById(qId, label)}
+                />
+              ) : (
+                renderNavigatorGrid()
+              )}
             </motion.div>
           </motion.div>
         )}

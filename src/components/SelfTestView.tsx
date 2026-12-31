@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   Bookmark,
   Check,
   CheckCircle2,
+  CircleDot,
   Clock,
   FileText,
   Flame,
@@ -22,6 +23,7 @@ import {
   ToggleLeft,
   Volume2,
   VolumeX,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -42,6 +44,7 @@ import {
 } from '../utils/examLogic';
 import { playCorrectSound, playWrongSound } from '../utils/sound';
 import { BilingualText } from './BilingualText';
+import { BubbleSheet, getObjectiveQuestionCount } from './BubbleSheet';
 import { DiagramRenderer } from './DiagramRenderer';
 import testThreatScannerImg from '../assets/images/test_threat_scanner_1798579085714.jpg';
 
@@ -214,6 +217,7 @@ export function SelfTestView({
   const [revealedShort, setRevealedShort] = useState<boolean>(false);
   const [feedbackAnim, setFeedbackAnim] = useState<'pulse' | 'shake' | null>(null);
   const [streak, setStreak] = useState<number>(0);
+  const [showMobileBubble, setShowMobileBubble] = useState<boolean>(false);
 
   const finishedRef = useRef(false);
 
@@ -380,38 +384,62 @@ export function SelfTestView({
     onToggleStudied?.(currentId);
   }, [currentId, onToggleStudied]);
 
-  const handleTFSelect = useCallback(
-    (val: boolean) => {
-      if (!question || isAnswered || question.type !== 'tf') return;
-      const isCorrect = val === question.answer;
+  const handleTFSelectById = useCallback(
+    (qId: string, val: boolean, targetIndex: number) => {
+      const targetQ = QUESTION_MAP[qId];
+      if (!targetQ || targetQ.type !== 'tf') return;
+      if (typeof responses[qId]?.tfAnswer === 'boolean') return;
+      const isCorrect = val === targetQ.answer;
       setResponses((prev) => ({
         ...prev,
-        [currentId]: { tfAnswer: val },
+        [qId]: { ...prev[qId], tfAnswer: val },
       }));
+      setRevealedShort(false);
+      setCurrentIndex(targetIndex);
       setFeedbackAnim(isCorrect ? 'pulse' : 'shake');
       setStreak((s) => (isCorrect ? s + 1 : 0));
       if (isCorrect) playCorrectSound(soundEnabled);
       else playWrongSound(soundEnabled);
-      onRecordOutcome?.(currentId, isCorrect);
+      onRecordOutcome?.(qId, isCorrect);
     },
-    [isAnswered, question, currentId, soundEnabled, onRecordOutcome]
+    [responses, soundEnabled, onRecordOutcome]
+  );
+
+  const handleMCQSelectById = useCallback(
+    (qId: string, label: 'A' | 'B' | 'C' | 'D', targetIndex: number) => {
+      const targetQ = QUESTION_MAP[qId];
+      if (!targetQ || targetQ.type !== 'mcq') return;
+      if (responses[qId]?.mcqAnswer) return;
+      const isCorrect = label === targetQ.correctLabel;
+      setResponses((prev) => ({
+        ...prev,
+        [qId]: { ...prev[qId], mcqAnswer: label },
+      }));
+      setRevealedShort(false);
+      setCurrentIndex(targetIndex);
+      setFeedbackAnim(isCorrect ? 'pulse' : 'shake');
+      setStreak((s) => (isCorrect ? s + 1 : 0));
+      if (isCorrect) playCorrectSound(soundEnabled);
+      else playWrongSound(soundEnabled);
+      onRecordOutcome?.(qId, isCorrect);
+    },
+    [responses, soundEnabled, onRecordOutcome]
+  );
+
+  const handleTFSelect = useCallback(
+    (val: boolean) => {
+      if (!question || isAnswered || question.type !== 'tf') return;
+      handleTFSelectById(currentId, val, currentIndex);
+    },
+    [isAnswered, question, currentId, currentIndex, handleTFSelectById]
   );
 
   const handleMCQSelect = useCallback(
     (label: 'A' | 'B' | 'C' | 'D') => {
       if (!question || isAnswered || question.type !== 'mcq') return;
-      const isCorrect = label === question.correctLabel;
-      setResponses((prev) => ({
-        ...prev,
-        [currentId]: { mcqAnswer: label },
-      }));
-      setFeedbackAnim(isCorrect ? 'pulse' : 'shake');
-      setStreak((s) => (isCorrect ? s + 1 : 0));
-      if (isCorrect) playCorrectSound(soundEnabled);
-      else playWrongSound(soundEnabled);
-      onRecordOutcome?.(currentId, isCorrect);
+      handleMCQSelectById(currentId, label, currentIndex);
     },
-    [isAnswered, question, currentId, soundEnabled, onRecordOutcome]
+    [isAnswered, question, currentId, currentIndex, handleMCQSelectById]
   );
 
   const handleShortGrade = useCallback(
@@ -883,9 +911,16 @@ export function SelfTestView({
     (id) => doneIds.includes(id) || studiedIds.includes(id)
   ).length;
   const isTimerLow = sessionTimedSeconds > 0 && remainingSeconds <= 120;
+  const objectiveCount = getObjectiveQuestionCount(sessionIds);
+  const showBubbleSheet = objectiveCount > 0;
+  const combinedDoneIds = Array.from(new Set([...doneIds, ...studiedIds]));
 
   return (
-    <div className="mx-auto max-w-3xl px-4 sm:px-6 py-8 pb-24 lg:pb-14 space-y-5">
+    <div
+      className={`mx-auto px-4 sm:px-6 py-8 pb-24 lg:pb-14 space-y-5 ${
+        showBubbleSheet ? 'max-w-6xl' : 'max-w-3xl'
+      }`}
+    >
       {/* Top progress bar */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-[var(--text-muted)]">
@@ -923,6 +958,18 @@ export function SelfTestView({
             )}
           </div>
           <div className="flex items-center gap-2">
+            {showBubbleSheet && (
+              <button
+                type="button"
+                onClick={() => setShowMobileBubble(true)}
+                className="lg:hidden inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-primary)]/45 bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand cursor-pointer"
+              >
+                <CircleDot className="h-3.5 w-3.5" />
+                <span className={language !== 'en' ? 'font-arabic' : ''}>
+                  {language !== 'en' ? 'بابل شيت' : 'Bubble Sheet'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleSound}
@@ -996,6 +1043,15 @@ export function SelfTestView({
         </div>
       </div>
 
+      {/* Main Content Grid (Question + Sticky Bubble Sheet when objective questions exist) */}
+      <div
+        className={
+          showBubbleSheet
+            ? 'grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5 items-start'
+            : 'space-y-5'
+        }
+      >
+      <div className="space-y-5 min-w-0">
       {/* Question Card */}
       <motion.article
         key={currentId}
@@ -1367,6 +1423,99 @@ export function SelfTestView({
           <ArrowRight className="h-4 w-4" />
         </button>
       </div>
+      </div>
+
+      {/* Desktop Sticky Bubble Sheet */}
+      {showBubbleSheet && (
+        <aside className="hidden lg:block clean-card rounded-2xl p-4 sticky top-20 space-y-3">
+          <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--border-hairline)]">
+            <div className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
+              <CircleDot className="h-4 w-4 text-brand" />
+              <span dir={language !== 'en' ? 'rtl' : 'ltr'} className={language !== 'en' ? 'font-arabic' : ''}>
+                {language === 'ar'
+                  ? 'ورقة البابل شيت'
+                  : language === 'bilingual'
+                    ? 'Bubble Sheet · بابل شيت'
+                    : 'Bubble Sheet'}
+              </span>
+            </div>
+          </div>
+
+          <BubbleSheet
+            questionIds={sessionIds}
+            responses={responses}
+            currentIndex={currentIndex}
+            language={language}
+            mode="practice"
+            doneIds={combinedDoneIds}
+            maxHeightClass="max-h-[calc(100vh-230px)]"
+            onJump={(idx) => {
+              setRevealedShort(false);
+              setFeedbackAnim(null);
+              setCurrentIndex(idx);
+            }}
+            onSelectTF={handleTFSelectById}
+            onSelectMCQ={handleMCQSelectById}
+          />
+        </aside>
+      )}
+      </div>
+
+      {/* Mobile Bubble Sheet Drawer */}
+      <AnimatePresence>
+        {showMobileBubble && showBubbleSheet && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-6 lg:hidden"
+            onClick={() => setShowMobileBubble(false)}
+          >
+            <motion.div
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 max-h-[85vh] overflow-y-auto space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-base font-bold text-[var(--text-primary)]">
+                  <CircleDot className="h-4.5 w-4.5 text-brand" />
+                  <span dir={language !== 'en' ? 'rtl' : 'ltr'} className={language !== 'en' ? 'font-arabic' : ''}>
+                    {language !== 'en' ? 'ورقة البابل شيت' : 'Bubble Sheet'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMobileBubble(false)}
+                  aria-label="Close bubble sheet"
+                  className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <BubbleSheet
+                questionIds={sessionIds}
+                responses={responses}
+                currentIndex={currentIndex}
+                language={language}
+                mode="practice"
+                doneIds={combinedDoneIds}
+                maxHeightClass="max-h-[60vh]"
+                onJump={(idx) => {
+                  setRevealedShort(false);
+                  setFeedbackAnim(null);
+                  setCurrentIndex(idx);
+                  setShowMobileBubble(false);
+                }}
+                onSelectTF={handleTFSelectById}
+                onSelectMCQ={handleMCQSelectById}
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
