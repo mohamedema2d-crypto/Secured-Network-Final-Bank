@@ -59,6 +59,7 @@ interface SelfTestViewProps {
   language: LanguageMode;
   initialQuestionIds?: string[] | null;
   initialFocus?: SelfTestFocus;
+  initialChapter?: ChapterId | 'all';
   bookmarkedIds: string[];
   mistakeIds: string[];
   studiedIds?: string[];
@@ -180,6 +181,7 @@ export function SelfTestView({
   language,
   initialQuestionIds = null,
   initialFocus = 'mixed',
+  initialChapter = 'all',
   bookmarkedIds,
   mistakeIds,
   studiedIds = [],
@@ -192,7 +194,7 @@ export function SelfTestView({
   onBack,
 }: SelfTestViewProps) {
   const [focus, setFocus] = useState<SelfTestFocus>(initialFocus);
-  const [selectedChapter, setSelectedChapter] = useState<ChapterId | 'all'>('all');
+  const [selectedChapter, setSelectedChapter] = useState<ChapterId | 'all'>(initialChapter);
   const [tierFilter, setTierFilter] = useState<Tier | 'all'>('all');
   const [requestedCount, setRequestedCount] = useState<number>(10);
   const [customMcq, setCustomMcq] = useState<number>(5);

@@ -15,10 +15,12 @@ import type {
   ChapterId,
   ExamSession,
   LanguageMode,
+  QuestionType,
   SessionResult,
   ThemeMode,
   ViewRoute,
 } from './types';
+import { ALL_QUESTIONS } from './data/questions';
 import { calculateSessionScore, generateSelfTestQuestionIds } from './utils/examLogic';
 import {
   appendHistory,
@@ -67,6 +69,7 @@ export default function App() {
   const [studyInitialChapter, setStudyInitialChapter] = useState<ChapterId | 'all'>('all');
   const [studyInitialQuestionId, setStudyInitialQuestionId] = useState<string | null>(null);
   const [selfTestFocus, setSelfTestFocus] = useState<SelfTestFocus>('mixed');
+  const [selfTestInitialChapter, setSelfTestInitialChapter] = useState<ChapterId | 'all'>('all');
   const [retryIds, setRetryIds] = useState<string[] | null>(null);
   const [showWelcome, setShowWelcome] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -306,6 +309,7 @@ export default function App() {
     if (view === 'self-test') {
       setRetryIds(null);
       setSelfTestFocus('mixed');
+      setSelfTestInitialChapter('all');
     }
     pushView(view);
   };
@@ -327,28 +331,49 @@ export default function App() {
   const handleStartFocusedTest = (focus: SelfTestFocus) => {
     setRetryIds(null);
     setSelfTestFocus(focus);
+    setSelfTestInitialChapter('all');
     pushView('self-test');
   };
 
+  const handleStartChapterTest = useCallback(
+    (chapterId: ChapterId, type: QuestionType | 'all' = 'all') => {
+      const types: QuestionType[] = type === 'all' ? ['tf', 'mcq', 'short'] : [type];
+      const maxCount = ALL_QUESTIONS.filter(
+        (q) => q.chapterId === chapterId && types.includes(q.type)
+      ).length;
+      if (maxCount === 0) return;
+      const ids = generateSelfTestQuestionIds(chapterId, types, maxCount);
+      setSelfTestInitialChapter(chapterId);
+      setSelfTestFocus(type === 'all' ? 'mixed' : type);
+      setRetryIds(ids);
+      pushView('self-test');
+    },
+    [pushView]
+  );
+
   const handleRetryMistakes = (ids: string[]) => {
+    setSelfTestInitialChapter('all');
     setRetryIds(ids);
     pushView('self-test');
   };
 
   const handleStartBlitz = () => {
     const ids = generateSelfTestQuestionIds('all', ['tf', 'mcq'], 10);
+    setSelfTestInitialChapter('all');
     setRetryIds(ids);
     pushView('self-test');
   };
 
   const handleStartRiskPractice = () => {
     const ids = generateSelfTestQuestionIds('scanning-risk', ['tf', 'mcq', 'short'], 12);
+    setSelfTestInitialChapter('scanning-risk');
     setRetryIds(ids);
     pushView('self-test');
   };
 
   const handleStartMistakesDrill = () => {
     if (mistakeIds.length === 0) return;
+    setSelfTestInitialChapter('all');
     setRetryIds(mistakeIds);
     pushView('self-test');
   };
@@ -437,7 +462,7 @@ export default function App() {
             custom={{ dir: navDirection, rtl: language === 'ar' }}
           >
             <motion.div
-              key={`${activeView}-${activeView === 'study' ? studyInitialChapter : ''}-${activeView === 'self-test' ? `${selfTestFocus}-${retryIds ? retryIds.length : 'setup'}` : ''}`}
+              key={`${activeView}-${activeView === 'study' ? studyInitialChapter : ''}-${activeView === 'self-test' ? `${selfTestInitialChapter}-${selfTestFocus}-${retryIds ? retryIds.length : 'setup'}` : ''}`}
               custom={{ dir: navDirection, rtl: language === 'ar' }}
               variants={{
                 enter: ({ dir, rtl }: { dir: 1 | -1; rtl: boolean }) => ({
@@ -491,6 +516,7 @@ export default function App() {
                   initialChapter={studyInitialChapter}
                   initialQuestionId={studyInitialQuestionId}
                   onClearInitialQuestion={() => setStudyInitialQuestionId(null)}
+                  onStartChapterTest={handleStartChapterTest}
                   onOpenTimer={() => setTimerOpen(true)}
                   bookmarkedIds={bookmarkedIds}
                   onToggleBookmark={handleToggleBookmark}
@@ -517,6 +543,7 @@ export default function App() {
                   language={language}
                   initialQuestionIds={retryIds}
                   initialFocus={selfTestFocus}
+                  initialChapter={selfTestInitialChapter}
                   bookmarkedIds={bookmarkedIds}
                   mistakeIds={mistakeIds}
                   studiedIds={studiedIds}

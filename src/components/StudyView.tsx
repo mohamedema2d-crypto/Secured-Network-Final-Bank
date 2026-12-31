@@ -5,15 +5,19 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  BookOpen,
   BookOpenCheck,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Eye,
   EyeOff,
+  FileCheck2,
+  Grid2x2,
   Layers,
   List,
   NotebookPen,
+  Play,
   Printer,
   RotateCw,
   Search,
@@ -39,6 +43,7 @@ interface StudyViewProps {
   initialChapter?: ChapterId | 'all';
   initialQuestionId?: string | null;
   onClearInitialQuestion?: () => void;
+  onStartChapterTest?: (chapterId: ChapterId, type?: QuestionType | 'all') => void;
   onOpenTimer?: () => void;
   bookmarkedIds: string[];
   onToggleBookmark: (id: string) => void;
@@ -56,6 +61,7 @@ export function StudyView({
   initialChapter = 'all',
   initialQuestionId = null,
   onClearInitialQuestion,
+  onStartChapterTest,
   onOpenTimer,
   bookmarkedIds,
   onToggleBookmark,
@@ -68,6 +74,7 @@ export function StudyView({
   soundEnabled,
 }: StudyViewProps) {
   const [chapterId, setChapterId] = useState<ChapterId | 'all'>(initialChapter);
+  const [browseAll, setBrowseAll] = useState<boolean>(false);
   const [typeFilter, setTypeFilter] = useState<QuestionType | 'all'>('all');
   const [tierFilter, setTierFilter] = useState<Tier | 'all'>('all');
   const [search, setSearch] = useState('');
@@ -87,6 +94,7 @@ export function StudyView({
   useEffect(() => {
     if (!initialQuestionId) return;
     setChapterId('all');
+    setBrowseAll(true);
     setTypeFilter('all');
     setTierFilter('all');
     setBookmarkedOnly(false);
@@ -102,6 +110,68 @@ export function StudyView({
     onMarkStudied(initialQuestionId);
     onClearInitialQuestion?.();
   }, [initialQuestionId, onClearInitialQuestion, onMarkStudied]);
+
+  const chapterStats = useMemo(() => {
+    const studiedSet = new Set(studiedIds);
+    return CHAPTERS.map((ch) => {
+      const qs = ALL_QUESTIONS.filter((q) => q.chapterId === ch.id);
+      const tf = qs.filter((q) => q.type === 'tf').length;
+      const mcq = qs.filter((q) => q.type === 'mcq').length;
+      const short = qs.filter((q) => q.type === 'short').length;
+      const diagrams = qs.filter((q) => Boolean(q.diagramId)).length;
+      const done = qs.filter((q) => studiedSet.has(q.id)).length;
+      const pct = Math.round((done / Math.max(1, qs.length)) * 100);
+      return { chapter: ch, total: qs.length, tf, mcq, short, diagrams, done, pct };
+    });
+  }, [studiedIds]);
+
+  const activeChapterMeta = useMemo(
+    () => (chapterId === 'all' ? null : chapterStats.find((c) => c.chapter.id === chapterId) ?? null),
+    [chapterId, chapterStats]
+  );
+
+  const hasActiveFilter = Boolean(
+    search.trim() ||
+      typeFilter !== 'all' ||
+      tierFilter !== 'all' ||
+      bookmarkedOnly ||
+      unstudiedOnly ||
+      notesOnly ||
+      diagramsOnly ||
+      flaggedNotesOnly
+  );
+
+  const showChaptersHub = chapterId === 'all' && !browseAll && !hasActiveFilter;
+
+  const openChapter = (id: ChapterId, type: QuestionType | 'all' = 'all', onlyDiagrams = false) => {
+    setChapterId(id);
+    setBrowseAll(false);
+    setTypeFilter(type);
+    setTierFilter('all');
+    setDiagramsOnly(onlyDiagrams);
+    setBookmarkedOnly(false);
+    setUnstudiedOnly(false);
+    setNotesOnly(false);
+    setFlaggedNotesOnly(false);
+    setSearch('');
+    setDeckIndex(0);
+    setIsFlipped(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const backToChaptersHub = () => {
+    setChapterId('all');
+    setBrowseAll(false);
+    setTypeFilter('all');
+    setTierFilter('all');
+    setDiagramsOnly(false);
+    setBookmarkedOnly(false);
+    setUnstudiedOnly(false);
+    setNotesOnly(false);
+    setFlaggedNotesOnly(false);
+    setSearch('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const filtered = useMemo(() => {
     const base = filterQuestions(ALL_QUESTIONS, {
@@ -212,6 +282,7 @@ export function StudyView({
 
   const clearFilters = () => {
     setChapterId('all');
+    setBrowseAll(false);
     setTypeFilter('all');
     setTierFilter('all');
     setSearch('');
@@ -471,7 +542,15 @@ export function StudyView({
             <select
               id="study-chapter"
               value={chapterId}
-              onChange={(e) => setChapterId(e.target.value as ChapterId | 'all')}
+              onChange={(e) => {
+                const val = e.target.value as ChapterId | 'all';
+                if (val === 'all') {
+                  setChapterId('all');
+                  setBrowseAll(true);
+                } else {
+                  openChapter(val);
+                }
+              }}
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-white focus:border-[var(--accent-primary)] focus:outline-none"
             >
               <option value="all">All Chapters (118)</option>
@@ -631,26 +710,415 @@ export function StudyView({
         </div>
       </section>
 
-      {/* Notice for skipped Q1 when browsing T/F or MCQ */}
-      {(typeFilter === 'tf' || typeFilter === 'mcq' || typeFilter === 'all') &&
-        !search &&
-        !bookmarkedOnly &&
-        !diagramsOnly && (
-          <p className="text-xs text-slate-500 dark:text-slate-400 px-1">
-            Source note: Q1 is skipped in the original video for both True/False and MCQ sections (both run Q2–Q50).
-          </p>
-        )}
+      {/* Quick Chapter Navigation Strip */}
+      <nav aria-label="Chapters" className="flex items-center gap-2 overflow-x-auto pb-1 no-print">
+        <button
+          type="button"
+          onClick={backToChaptersHub}
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+            showChaptersHub
+              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-on)] shadow-xs'
+              : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-brand'
+          }`}
+        >
+          <Grid2x2 className="h-3.5 w-3.5" />
+          <span className={language === 'ar' ? 'font-arabic' : ''}>
+            {language === 'ar' ? 'كل الشباتر (5)' : 'All Chapters'}
+          </span>
+        </button>
 
-      {/* Question List */}
-      {filtered.length === 0 ? (
-        <div className="clean-card rounded-2xl p-10 text-center space-y-3">
-          <BookOpenCheck className="h-8 w-8 mx-auto text-slate-400" />
-          <p className="text-base font-semibold text-slate-900 dark:text-white">
-            No matching questions found
-          </p>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Try clearing your search term or resetting the active filters.
-          </p>
+        {chapterStats.map(({ chapter, done, total }) => {
+          const active = chapterId === chapter.id;
+          const isComplete = done === total && total > 0;
+          return (
+            <button
+              key={chapter.id}
+              type="button"
+              onClick={() => openChapter(chapter.id)}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                active
+                  ? 'border-[var(--accent-primary)] bg-brand-soft text-brand ring-1 ring-[var(--accent-primary)]/25'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              <span className="font-mono-num font-bold">Ch {chapter.number}</span>
+              <span className={language === 'ar' ? 'font-arabic' : ''}>
+                {language === 'ar' ? chapter.titleAr : chapter.titleEn.split('&')[0].trim()}
+              </span>
+              <span
+                className={`font-mono-num text-[10.5px] px-1.5 py-0.5 rounded-md ${
+                  isComplete
+                    ? 'bg-[#059669]/15 text-[#047857] dark:text-[#6EE7B7]'
+                    : active
+                      ? 'bg-[var(--accent-primary)]/15 text-brand'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                }`}
+              >
+                {done}/{total}
+              </span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => {
+            setChapterId('all');
+            setBrowseAll(true);
+            setTypeFilter('all');
+            setDiagramsOnly(false);
+          }}
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+            browseAll && chapterId === 'all'
+              ? 'border-[var(--accent-primary)] bg-brand-soft text-brand'
+              : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <List className="h-3.5 w-3.5" />
+          <span className={language === 'ar' ? 'font-arabic' : ''}>
+            {language === 'ar' ? 'كل الأسئلة (118)' : 'All 118'}
+          </span>
+        </button>
+      </nav>
+
+      {/* Main Content Area: Animated switch between Chapters Hub and focused Chapter/List */}
+      <AnimatePresence mode="wait">
+        {showChaptersHub ? (
+          <motion.section
+            key="chapters-hub"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-5"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 px-1">
+              <div className="space-y-1">
+                <BilingualText
+                  as="h2"
+                  language={language}
+                  en="Choose a Chapter to Study or Test"
+                  ar="اختار شابتر واحد ذاكره لوحده أو اختبر نفسك عليه"
+                  className="font-display text-xl sm:text-2xl font-bold text-[var(--text-primary)]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setChapterId('all');
+                  setBrowseAll(true);
+                }}
+                className="self-start sm:self-auto text-xs sm:text-sm font-semibold text-brand hover:underline cursor-pointer whitespace-nowrap"
+              >
+                {language !== 'en' ? 'تصفح كل الـ 118 سؤال ←' : 'Browse all 118 questions →'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {chapterStats.map(({ chapter, total, tf, mcq, short, diagrams, done, pct }) => (
+                <article
+                  key={chapter.id}
+                  className="clean-card clean-card-hover rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-5"
+                >
+                  <div className="space-y-3.5">
+                    {/* Chapter top row */}
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="inline-flex items-center rounded-xl bg-brand-soft px-3 py-1 font-mono-num text-xs font-extrabold text-brand">
+                        CH {chapter.number}
+                      </span>
+                      <span
+                        className={`font-mono-num text-xs font-bold ${
+                          pct === 100
+                            ? 'text-[#059669] dark:text-[#34D399]'
+                            : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {done}/{total} ({pct}%)
+                      </span>
+                    </div>
+
+                    {/* Title & summary */}
+                    <div className="space-y-1.5">
+                      <BilingualText
+                        as="h3"
+                        language={language}
+                        en={chapter.titleEn}
+                        ar={chapter.titleAr}
+                        className="font-display text-lg sm:text-xl font-extrabold text-[var(--text-primary)] leading-snug"
+                      />
+                      <BilingualText
+                        as="p"
+                        language={language}
+                        en={chapter.summaryEn}
+                        ar={chapter.summaryAr}
+                        className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed"
+                      />
+                    </div>
+
+                    {/* Progress bar */}
+                    <div className="h-2 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                      <motion.div
+                        initial={false}
+                        animate={{ width: `${pct}%` }}
+                        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                        className="h-full rounded-full"
+                        style={{
+                          background:
+                            pct === 100
+                              ? 'var(--correct)'
+                              : 'linear-gradient(90deg, var(--accent-primary), var(--accent-secondary))',
+                        }}
+                      />
+                    </div>
+
+                    {/* Separate per-type quick jump buttons inside each chapter */}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {tf > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openChapter(chapter.id, 'tf')}
+                          className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 hover:border-[var(--accent-primary)]/60 hover:text-brand px-2.5 py-1.5 text-[11.5px] font-semibold text-[var(--text-secondary)] transition-colors cursor-pointer"
+                        >
+                          {language === 'ar' ? `صح/غلط (${tf})` : `T/F (${tf})`}
+                        </button>
+                      )}
+                      {mcq > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openChapter(chapter.id, 'mcq')}
+                          className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 hover:border-[var(--accent-primary)]/60 hover:text-brand px-2.5 py-1.5 text-[11.5px] font-semibold text-[var(--text-secondary)] transition-colors cursor-pointer"
+                        >
+                          {language === 'ar' ? `اختياري (${mcq})` : `MCQ (${mcq})`}
+                        </button>
+                      )}
+                      {short > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openChapter(chapter.id, 'short')}
+                          className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 hover:border-[var(--accent-primary)]/60 hover:text-brand px-2.5 py-1.5 text-[11.5px] font-semibold text-[var(--text-secondary)] transition-colors cursor-pointer"
+                        >
+                          {language === 'ar' ? `مقالي (${short})` : `Short (${short})`}
+                        </button>
+                      )}
+                      {diagrams > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openChapter(chapter.id, 'all', true)}
+                          className="rounded-lg border border-[var(--accent-secondary)]/35 bg-teal-soft px-2.5 py-1.5 text-[11.5px] font-semibold text-teal-brand transition-colors cursor-pointer"
+                        >
+                          {language === 'ar' ? `رسومات (${diagrams})` : `Diagrams (${diagrams})`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Two primary actions: Study Chapter & Test Chapter */}
+                  <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      onClick={() => openChapter(chapter.id)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl btn-brand px-3 py-2 text-xs sm:text-sm font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      <BookOpen className="h-4 w-4 shrink-0" />
+                      <span className={language !== 'en' ? 'font-arabic' : ''}>
+                        {language !== 'en' ? 'ذاكر الشابتر' : 'Study'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onStartChapterTest?.(chapter.id, 'all')}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/40 bg-brand-soft hover:bg-[var(--accent-primary)]/18 px-3 py-2 text-xs sm:text-sm font-bold text-brand transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <FileCheck2 className="h-4 w-4 shrink-0" />
+                      <span className={language !== 'en' ? 'font-arabic' : ''}>
+                        {language !== 'en' ? 'اختبر نفسك' : 'Test Ch'}
+                      </span>
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </motion.section>
+        ) : (
+          <motion.div
+            key={`study-view-${chapterId}-${typeFilter}-${diagramsOnly ? 'diag' : 'std'}`}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-5"
+          >
+            {/* Dedicated Chapter Focus Header when studying a single chapter */}
+            {activeChapterMeta && (
+              <section className="clean-card rounded-3xl p-5 sm:p-6 border-[var(--accent-primary)]/30 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={backToChaptersHub}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-brand hover:border-[var(--accent-primary)]/50 transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className={`h-3.5 w-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
+                    <span className={language !== 'en' ? 'font-arabic' : ''}>
+                      {language !== 'en' ? 'كل الشباتر' : 'All Chapters'}
+                    </span>
+                  </button>
+
+                  <span className="font-mono-num text-xs font-bold text-brand">
+                    CH {activeChapterMeta.chapter.number} · {activeChapterMeta.done}/{activeChapterMeta.total} ({activeChapterMeta.pct}%)
+                  </span>
+                </div>
+
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <BilingualText
+                      as="h2"
+                      language={language}
+                      en={activeChapterMeta.chapter.titleEn}
+                      ar={activeChapterMeta.chapter.titleAr}
+                      className="font-display text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] leading-snug"
+                    />
+                    <BilingualText
+                      as="p"
+                      language={language}
+                      en={activeChapterMeta.chapter.summaryEn}
+                      ar={activeChapterMeta.chapter.summaryAr}
+                      className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed max-w-2xl"
+                    />
+                  </div>
+
+                  {onStartChapterTest && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onStartChapterTest(
+                          activeChapterMeta.chapter.id,
+                          typeFilter
+                        )
+                      }
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl btn-brand px-5 py-2.5 text-xs sm:text-sm font-bold shrink-0 cursor-pointer whitespace-nowrap"
+                    >
+                      <Play className="h-4 w-4 shrink-0" />
+                      <span className={language !== 'en' ? 'font-arabic' : ''}>
+                        {typeFilter === 'all'
+                          ? language !== 'en'
+                            ? `اختبر نفسك في شابتر ${activeChapterMeta.chapter.number}`
+                            : `Test Ch ${activeChapterMeta.chapter.number} (${activeChapterMeta.total})`
+                          : typeFilter === 'tf'
+                            ? language !== 'en'
+                              ? `اختبر صح/غلط (${activeChapterMeta.tf})`
+                              : `Test T/F (${activeChapterMeta.tf})`
+                            : typeFilter === 'mcq'
+                              ? language !== 'en'
+                                ? `اختبر اختياري (${activeChapterMeta.mcq})`
+                                : `Test MCQ (${activeChapterMeta.mcq})`
+                              : language !== 'en'
+                                ? `اختبر مقالي (${activeChapterMeta.short})`
+                                : `Test Short (${activeChapterMeta.short})`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Progress bar */}
+                <div className="h-2 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${activeChapterMeta.pct}%` }}
+                    transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                    className="h-full rounded-full"
+                    style={{
+                      background:
+                        activeChapterMeta.pct === 100
+                          ? 'var(--correct)'
+                          : 'linear-gradient(90deg, var(--accent-primary), var(--accent-secondary))',
+                    }}
+                  />
+                </div>
+
+                {/* Per-section tabs inside this chapter */}
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[var(--border-hairline)]">
+                  {(
+                    [
+                      ['all', language === 'ar' ? 'كل الشابتر' : 'All in Chapter', activeChapterMeta.total],
+                      ['tf', language === 'ar' ? 'صح / غلط' : 'T/F', activeChapterMeta.tf],
+                      ['mcq', language === 'ar' ? 'اختياري' : 'MCQ', activeChapterMeta.mcq],
+                      ['short', language === 'ar' ? 'مقالي' : 'Short', activeChapterMeta.short],
+                    ] as const
+                  )
+                    .filter(([, , count]) => count > 0)
+                    .map(([val, label, count]) => {
+                      const active = typeFilter === val && !diagramsOnly;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => {
+                            setTypeFilter(val);
+                            setDiagramsOnly(false);
+                            setTierFilter('all');
+                            setDeckIndex(0);
+                            setIsFlipped(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-on)] shadow-xs'
+                              : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)]/50 hover:text-brand'
+                          }`}
+                        >
+                          <span className={language === 'ar' ? 'font-arabic' : ''}>{label}</span>
+                          <span className={`font-mono-num text-[11px] ${active ? 'opacity-90' : 'text-[var(--text-muted)]'}`}>
+                            ({count})
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                  {activeChapterMeta.diagrams > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTypeFilter('all');
+                        setDiagramsOnly((v) => !v);
+                        setDeckIndex(0);
+                        setIsFlipped(false);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                        diagramsOnly
+                          ? 'border-[var(--accent-secondary)] bg-[var(--accent-secondary)] text-white shadow-xs'
+                          : 'border-[var(--accent-secondary)]/35 bg-teal-soft text-teal-brand hover:border-[var(--accent-secondary)]'
+                      }`}
+                    >
+                      <span className={language === 'ar' ? 'font-arabic' : ''}>
+                        {language === 'ar' ? 'رسومات' : 'Diagrams'}
+                      </span>
+                      <span className="font-mono-num text-[11px]">({activeChapterMeta.diagrams})</span>
+                    </button>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Notice for skipped Q1 when browsing T/F or MCQ */}
+            {(typeFilter === 'tf' || typeFilter === 'mcq' || typeFilter === 'all') &&
+              !search &&
+              !bookmarkedOnly &&
+              !diagramsOnly && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 px-1">
+                  Source note: Q1 is skipped in the original video for both True/False and MCQ sections (both run Q2–Q50).
+                </p>
+              )}
+
+            {/* Question List */}
+            {filtered.length === 0 ? (
+              <div className="clean-card rounded-2xl p-10 text-center space-y-3">
+                <BookOpenCheck className="h-8 w-8 mx-auto text-slate-400" />
+                <p className="text-base font-semibold text-slate-900 dark:text-white">
+                  No matching questions found
+                </p>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  Try clearing your search term or resetting the active filters.
+                </p>
           <button
             type="button"
             onClick={clearFilters}
@@ -1334,6 +1802,82 @@ export function StudyView({
           })}
         </div>
       )}
+
+            {/* Chapter wrap-up bar: Test this chapter & Prev/Next Chapter */}
+            {activeChapterMeta && (() => {
+              const idx = CHAPTERS.findIndex((c) => c.id === activeChapterMeta.chapter.id);
+              const prevCh = idx > 0 ? CHAPTERS[idx - 1] : null;
+              const nextCh = idx >= 0 && idx < CHAPTERS.length - 1 ? CHAPTERS[idx + 1] : null;
+              return (
+                <section className="clean-card rounded-3xl p-5 sm:p-6 space-y-4 border-[var(--accent-primary)]/30">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <BilingualText
+                        as="h3"
+                        language={language}
+                        en={`Finished studying Chapter ${activeChapterMeta.chapter.number}?`}
+                        ar={`خلّصت مذاكرة شابتر ${activeChapterMeta.chapter.number}؟ اختبر نفسك عليه دلوقتي`}
+                        className="font-display text-base sm:text-lg font-bold text-[var(--text-primary)]"
+                      />
+                    </div>
+                    {onStartChapterTest && (
+                      <button
+                        type="button"
+                        onClick={() => onStartChapterTest(activeChapterMeta.chapter.id, typeFilter)}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl btn-brand px-5 py-2.5 text-sm font-bold shrink-0 cursor-pointer whitespace-nowrap"
+                      >
+                        <FileCheck2 className="h-4 w-4" />
+                        <span className={language !== 'en' ? 'font-arabic' : ''}>
+                          {typeFilter === 'all'
+                            ? language !== 'en'
+                              ? `اختبر نفسك في الشابتر (${activeChapterMeta.total})`
+                              : `Test Chapter ${activeChapterMeta.chapter.number}`
+                            : language !== 'en'
+                              ? `اختبر نفسك في الجزء ده`
+                              : `Test This Section`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border-hairline)]">
+                    {prevCh ? (
+                      <button
+                        type="button"
+                        onClick={() => openChapter(prevCh.id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-brand hover:border-[var(--accent-primary)]/50 transition-colors cursor-pointer"
+                      >
+                        <ArrowLeft className={`h-3.5 w-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
+                        <span>Ch {prevCh.number}: {language === 'ar' ? prevCh.titleAr : prevCh.titleEn}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={backToChaptersHub}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-brand cursor-pointer"
+                      >
+                        <Grid2x2 className="h-3.5 w-3.5" />
+                        <span>{language === 'ar' ? 'كل الشباتر' : 'All Chapters'}</span>
+                      </button>
+                    )}
+
+                    {nextCh && (
+                      <button
+                        type="button"
+                        onClick={() => openChapter(nextCh.id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-brand hover:border-[var(--accent-primary)]/50 transition-colors cursor-pointer"
+                      >
+                        <span>Ch {nextCh.number}: {language === 'ar' ? nextCh.titleAr : nextCh.titleEn}</span>
+                        <ArrowRight className={`h-3.5 w-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
+                      </button>
+                    )}
+                  </div>
+                </section>
+              );
+            })()}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
