@@ -5,6 +5,11 @@ import type {
   ShortAnswerQuestion,
   TFQuestion,
 } from '../types';
+import {
+  drawBlankDiagramSketchBox,
+  drawPdfDiagram,
+  getPdfDiagramHeight,
+} from './pdfDiagrams';
 
 export type PdfExportMode = 'with-answers' | 'exam-blank';
 export type PdfAccentKey = 'cobalt' | 'emerald' | 'indigo' | 'amber';
@@ -1113,10 +1118,19 @@ function renderShortCard(
   });
   h += Math.max(20, qH) + 8;
 
+  let diagramH = 0;
   let ansBoxH = 0;
   if (mode === 'exam-blank') {
+    if (question.diagramId) {
+      diagramH = 158;
+      h += diagramH + 8;
+    }
     h += 88;
   } else {
+    if (question.diagramId) {
+      diagramH = getPdfDiagramHeight(question.diagramId, contentW);
+      h += diagramH + 8;
+    }
     const innerAnsH = drawBilingualBlock(ctx, measureCtx, {
       x: 0,
       y: 0,
@@ -1152,8 +1166,12 @@ function renderShortCard(
     arWeight: '600',
   });
 
-  const cy = y + pad + Math.max(20, qH) + 8;
+  let cy = y + pad + Math.max(20, qH) + 8;
   if (mode === 'exam-blank') {
+    if (question.diagramId && diagramH > 0) {
+      drawBlankDiagramSketchBox(ctx, contentX, cy, contentW, diagramH, language, palette.border);
+      cy += diagramH + 8;
+    }
     drawRoundedRect(ctx, contentX, cy, contentW, 84, 6, '#FAFCFF', palette.border, 0.8);
     ctx.strokeStyle = palette.border;
     ctx.setLineDash([3, 3]);
@@ -1167,6 +1185,20 @@ function renderShortCard(
     }
     ctx.setLineDash([]);
   } else {
+    if (question.diagramId && diagramH > 0) {
+      drawPdfDiagram(
+        ctx,
+        question.diagramId,
+        contentX,
+        cy,
+        contentW,
+        language,
+        palette.primary,
+        palette.soft,
+        palette.border
+      );
+      cy += diagramH + 8;
+    }
     drawRoundedRect(ctx, contentX, cy, contentW, ansBoxH, 6, '#ECFDF5', '#A7F3D0', 1);
     ctx.fillStyle = '#059669';
     ctx.fillRect(contentX, cy, 4, ansBoxH);

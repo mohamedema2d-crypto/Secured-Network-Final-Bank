@@ -76,7 +76,7 @@ const DIAGRAM_META: Record<
   },
 };
 
-function DiagramGraphic({
+export function DiagramGraphic({
   diagramId,
   language,
   masked,

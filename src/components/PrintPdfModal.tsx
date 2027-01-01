@@ -32,6 +32,7 @@ import {
   type PdfAccentKey,
 } from '../utils/pdfExport';
 import { loadQuizPrefs } from '../utils/storage';
+import { DiagramGraphic } from './DiagramRenderer';
 
 export interface PrintSectionPreset {
   chapterId: ChapterId | 'all';
@@ -767,24 +768,45 @@ export function PrintPdfModal({
               </div>
 
               {pdfMode === 'exam-blank' ? (
-                <div className="pl-7 space-y-5 pt-2 pb-1">
-                  <div className="border-b border-dotted border-[#94A3B8]" />
-                  <div className="border-b border-dotted border-[#94A3B8]" />
-                  <div className="border-b border-dotted border-[#94A3B8]" />
-                  <div className="border-b border-dotted border-[#94A3B8]" />
+                <div className="pl-7 space-y-3 pt-2 pb-1">
+                  {question.diagramId && (
+                    <div className="h-36 rounded-lg border border-dashed border-[#94A3B8] bg-[#FAFCFF] flex items-center justify-center text-[11px] font-semibold text-[#64748B]">
+                      {printLang === 'ar'
+                        ? 'ارسم الشكل التوضيحي هنا'
+                        : 'Draw the labeled diagram here · ارسم الشكل التوضيحي هنا'}
+                    </div>
+                  )}
+                  <div className="space-y-5 pt-1">
+                    <div className="border-b border-dotted border-[#94A3B8]" />
+                    <div className="border-b border-dotted border-[#94A3B8]" />
+                    <div className="border-b border-dotted border-[#94A3B8]" />
+                    <div className="border-b border-dotted border-[#94A3B8]" />
+                  </div>
                 </div>
               ) : (
-                <div className="ml-7 rounded border-l-4 border-[#047857] bg-[#ECFDF5] p-2.5 space-y-1">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#064E3B]">
-                    {printLang === 'ar' ? 'الإجابة النموذجية' : 'Model Answer'}
+                <div className="pl-7 space-y-2">
+                  {question.diagramId && (
+                    <div className="rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-2">
+                      <DiagramGraphic
+                        diagramId={question.diagramId}
+                        language={printLang}
+                        masked={false}
+                        idPrefix={`print-${question.id}`}
+                      />
+                    </div>
+                  )}
+                  <div className="rounded border-l-4 border-[#047857] bg-[#ECFDF5] p-2.5 space-y-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#064E3B]">
+                      {printLang === 'ar' ? 'الإجابة النموذجية' : 'Model Answer'}
+                    </div>
+                    <BilingualPrintText
+                      language={printLang}
+                      en={question.modelAnswerEn}
+                      ar={question.modelAnswerAr}
+                      preserveLines
+                      className="text-[11px] text-[#0F172A]"
+                    />
                   </div>
-                  <BilingualPrintText
-                    language={printLang}
-                    en={question.modelAnswerEn}
-                    ar={question.modelAnswerAr}
-                    preserveLines
-                    className="text-[11px] text-[#0F172A]"
-                  />
                 </div>
               )}
             </article>
@@ -934,6 +956,16 @@ export function PrintPdfModal({
                   <div className="font-mono-num text-[11px] font-extrabold text-[#0F172A]">
                     {pad2(num)}. {question.questionEn}
                   </div>
+                  {question.diagramId && (
+                    <div className="rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-2">
+                      <DiagramGraphic
+                        diagramId={question.diagramId}
+                        language={printLang}
+                        masked={false}
+                        idPrefix={`print-key-${question.id}`}
+                      />
+                    </div>
+                  )}
                   <BilingualPrintText
                     language={printLang}
                     en={question.modelAnswerEn}
@@ -1079,7 +1111,19 @@ export function PrintPdfModal({
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setDiagramsOnly((v) => !v)}
+                      onClick={() => {
+                        const next = !diagramsOnly;
+                        setDiagramsOnly(next);
+                        if (next && chapterId !== 'all') {
+                          const hasInCh = ALL_QUESTIONS.some(
+                            (q) => q.chapterId === chapterId && Boolean(q.diagramId)
+                          );
+                          if (!hasInCh) setChapterId('all');
+                        }
+                        if (next && typeFilter !== 'all' && typeFilter !== 'short') {
+                          setTypeFilter('all');
+                        }
+                      }}
                       aria-pressed={diagramsOnly}
                       className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
                         diagramsOnly
@@ -1087,7 +1131,9 @@ export function PrintPdfModal({
                           : 'border-[var(--border-hairline)] text-[var(--text-muted)]'
                       }`}
                     >
-                      {language === 'ar' ? 'الرسومات فقط' : 'Diagrams Only'}
+                      {language === 'ar'
+                        ? `الرسومات فقط (${ALL_QUESTIONS.filter((q) => Boolean(q.diagramId)).length})`
+                        : `Diagrams Only (${ALL_QUESTIONS.filter((q) => Boolean(q.diagramId)).length})`}
                     </button>
                     <button
                       type="button"
