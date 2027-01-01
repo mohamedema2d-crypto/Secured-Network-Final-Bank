@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   CheckCircle2,
   CircleDot,
@@ -195,6 +195,7 @@ export function PrintPdfModal({
   const [exportError, setExportError] = useState<string | null>(null);
 
   const latestBlobUrlRef = useRef<string | null>(null);
+  const wasOpenRef = useRef<boolean>(false);
 
   const revokeGeneratedUrl = (nextUrl: string | null = null) => {
     if (latestBlobUrlRef.current && latestBlobUrlRef.current !== nextUrl) {
@@ -210,15 +211,18 @@ export function PrintPdfModal({
     };
   }, []);
 
-  // Sync preset whenever the modal opens or closes
+  // Sync preset ONLY when the modal transitions from closed -> open (prevents inline preset objects from resetting state)
   useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false;
       revokeGeneratedUrl(null);
       setGeneratedPdf(null);
       setExportError(null);
       setProgress(null);
       return;
     }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setChapterId(preset.chapterId);
     setTypeFilter(preset.typeFilter);
     setDiagramsOnly(Boolean(preset.diagramsOnly));
@@ -233,6 +237,23 @@ export function PrintPdfModal({
     setExportError(null);
     setProgress(null);
   }, [open, preset, language]);
+
+  // Lock background scroll & support Escape key while modal is open
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isExporting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, isExporting, onClose]);
 
   // Clear previously generated PDF whenever the user changes any option so download link never goes stale
   useEffect(() => {
@@ -920,31 +941,24 @@ export function PrintPdfModal({
     </div>
   );
 
-  return (
-    <>
-      {createPortal(printableNode, document.body)}
-
-      <AnimatePresence>
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 no-print"
-          onClick={() => {
-            if (!isExporting) onClose();
-          }}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="print-pdf-title"
-        >
-          <motion.div
-            initial={{ y: 30, opacity: 0, scale: 0.98 }}
-            animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={{ y: 20, opacity: 0, scale: 0.98 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 sm:p-6 max-h-[90vh] overflow-y-auto space-y-5 shadow-2xl"
-          >
+  const modalNode = (
+    <div
+      className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto no-print"
+      onClick={() => {
+        if (!isExporting) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="print-pdf-title"
+    >
+      <motion.div
+        initial={{ y: 24, opacity: 0, scale: 0.98 }}
+        animate={{ y: 0, opacity: 1, scale: 1 }}
+        exit={{ y: 16, opacity: 0, scale: 0.98 }}
+        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+        onClick={(e) => e.stopPropagation()}
+        className="relative z-10 w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 sm:p-6 max-h-[90dvh] overflow-y-auto space-y-5 shadow-2xl"
+      >
             {/* Header */}
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
               <div className="space-y-0.5">
@@ -1369,9 +1383,14 @@ export function PrintPdfModal({
                 </span>
               </button>
             </div>
-          </motion.div>
-        </motion.div>
-      </AnimatePresence>
+      </motion.div>
+    </div>
+  );
+
+  return (
+    <>
+      {createPortal(printableNode, document.body)}
+      {createPortal(modalNode, document.body)}
     </>
   );
 }
