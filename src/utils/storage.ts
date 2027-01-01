@@ -13,6 +13,7 @@ const KEYS = {
   notes: 'cst304_notes_v1',
   daily: 'cst304_daily_v1',
   sound: 'cst304_sound_v1',
+  quizPrefs: 'cst304_quiz_prefs_v1',
 } as const;
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -180,6 +181,23 @@ export function loadSoundEnabled(): boolean {
 
 export function saveSoundEnabled(enabled: boolean): void {
   safeWrite(KEYS.sound, enabled);
+}
+
+export interface QuizPrefs {
+  shuffleOptions: boolean;
+  feedbackMode: 'instant' | 'deferred';
+}
+
+export function loadQuizPrefs(): QuizPrefs {
+  const saved = safeRead<Partial<QuizPrefs>>(KEYS.quizPrefs, {});
+  return {
+    shuffleOptions: Boolean(saved?.shuffleOptions),
+    feedbackMode: saved?.feedbackMode === 'deferred' ? 'deferred' : 'instant',
+  };
+}
+
+export function saveQuizPrefs(prefs: QuizPrefs): void {
+  safeWrite(KEYS.quizPrefs, prefs);
 }
 
 export function loadActiveExam(): ExamSession | null {

@@ -100,6 +100,8 @@ export interface ExamSession {
   endsAt: number; // epoch ms for refresh-safe countdown
   isTimed?: boolean; // false when user chooses No Timer
   doneIds?: string[]; // questions manually marked as Done / Finished
+  mcqOrderMap?: Record<string, ('A' | 'B' | 'C' | 'D')[]>; // shuffled MCQ option order per question
+  tfOrderMap?: Record<string, boolean[]>; // shuffled TRUE/FALSE display order per question
   warningsShown: {
     thirtyMin: boolean;
     fiveMin: boolean;

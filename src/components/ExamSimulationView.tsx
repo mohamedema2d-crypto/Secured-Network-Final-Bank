@@ -14,6 +14,7 @@ import {
   Play,
   Plus,
   Send,
+  Shuffle,
   X,
 } from 'lucide-react';
 import { ALL_QUESTIONS, CHAPTERS, QUESTION_MAP } from '../data/questions';
@@ -25,7 +26,9 @@ import {
   formatClock,
   getRemainingSeconds,
   isQuestionAnswered,
+  shuffleArray,
 } from '../utils/examLogic';
+import { loadQuizPrefs, saveQuizPrefs } from '../utils/storage';
 import { BilingualText } from './BilingualText';
 import { BubbleSheet, getObjectiveQuestionCount } from './BubbleSheet';
 import examDatacenterZoneImg from '../assets/images/exam_datacenter_zone_1798579087403.jpg';
@@ -60,6 +63,9 @@ export function ExamSimulationView({
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(false);
   const [panelTab, setPanelTab] = useState<'bubble' | 'grid'>('bubble');
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(
+    () => loadQuizPrefs().shuffleOptions
+  );
 
   const examRef = useRef<ExamSession | null>(activeExam);
   examRef.current = activeExam;
@@ -198,6 +204,21 @@ export function ExamSimulationView({
       durationMinutes,
       { chapterId: chapterScope }
     );
+    if (shuffleOptions) {
+      const mcqOrderMap: Record<string, ('A' | 'B' | 'C' | 'D')[]> = {};
+      const tfOrderMap: Record<string, boolean[]> = {};
+      for (const id of fresh.questionIds) {
+        const q = QUESTION_MAP[id];
+        if (!q) continue;
+        if (q.type === 'mcq') {
+          mcqOrderMap[id] = shuffleArray(q.options.map((o) => o.label));
+        } else if (q.type === 'tf') {
+          tfOrderMap[id] = shuffleArray([true, false]);
+        }
+      }
+      fresh.mcqOrderMap = mcqOrderMap;
+      fresh.tfOrderMap = tfOrderMap;
+    }
     setRemainingSeconds(fresh.durationSeconds);
     onUpdateExam(fresh);
   };
@@ -459,6 +480,57 @@ export function ExamSimulationView({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* 4. Answer Positions Order (shared across all quizzes & exams) */}
+          <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
+            <span
+              dir={language !== 'en' ? 'rtl' : 'ltr'}
+              className={`block text-xs font-bold text-[var(--text-primary)] ${
+                language !== 'en' ? 'font-arabic text-right' : ''
+              }`}
+            >
+              {language !== 'en'
+                ? '4. أماكن الإجابات (الاختيارات + صح/خطأ) · Answer Choices Order'
+                : '4. Answer Choices Order (MCQ + True/False)'}
+            </span>
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1 max-w-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setShuffleOptions(false);
+                  saveQuizPrefs({ ...loadQuizPrefs(), shuffleOptions: false });
+                }}
+                aria-pressed={!shuffleOptions}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                  !shuffleOptions
+                    ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <span className={language !== 'en' ? 'font-arabic' : ''}>
+                  {language !== 'en' ? 'الترتيب الأصلي' : 'Original'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShuffleOptions(true);
+                  saveQuizPrefs({ ...loadQuizPrefs(), shuffleOptions: true });
+                }}
+                aria-pressed={shuffleOptions}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                  shuffleOptions
+                    ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Shuffle className="h-3.5 w-3.5 shrink-0" />
+                <span className={language !== 'en' ? 'font-arabic' : ''}>
+                  {language !== 'en' ? 'تبديل الأماكن' : 'Shuffle Choices'}
+                </span>
+              </button>
             </div>
           </div>
 
@@ -856,7 +928,7 @@ export function ExamSimulationView({
           {/* Answer Input — NO feedback or answers shown! */}
           {question.type === 'tf' && (
             <div className="grid grid-cols-2 gap-3">
-              {[true, false].map((val) => {
+              {(activeExam.tfOrderMap?.[question.id] ?? [true, false]).map((val) => {
                 const selected = currentResp?.tfAnswer === val;
                 return (
                   <button
@@ -882,37 +954,47 @@ export function ExamSimulationView({
             </div>
           )}
 
-          {question.type === 'mcq' && (
-            <div className="space-y-2.5">
-              {question.options.map((opt) => {
-                const selected = currentResp?.mcqAnswer === opt.label;
-                return (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => setMCQAnswer(opt.label)}
-                    aria-pressed={selected}
-                    className={`w-full text-left rounded-xl border-2 px-4 py-3.5 flex items-start gap-3 transition-colors cursor-pointer ${
-                      selected
-                        ? 'border-[var(--accent-primary)] bg-brand-soft text-brand'
-                        : 'border-slate-300 dark:border-slate-700 bg-white/50 dark:bg-slate-900/40 text-slate-800 dark:text-slate-200 hover:border-[var(--accent-primary)]/60'
-                    }`}
-                  >
-                    <span className="font-mono-num font-bold shrink-0">{opt.label})</span>
-                    <div className="flex-1 min-w-0">
-                      <BilingualText
-                        language={language}
-                        en={opt.textEn}
-                        ar={opt.textAr}
-                        className="text-sm sm:text-base font-medium"
-                        arClassName="text-xs"
-                      />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {question.type === 'mcq' && (() => {
+            const displayLabels: readonly ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
+            const orderForQ = activeExam.mcqOrderMap?.[question.id];
+            const orderedOptions = orderForQ
+              ? orderForQ
+                  .map((lbl) => question.options.find((o) => o.label === lbl))
+                  .filter((o): o is NonNullable<typeof o> => Boolean(o))
+              : question.options;
+            return (
+              <div className="space-y-2.5">
+                {orderedOptions.map((opt, optIdx) => {
+                  const displayLbl = displayLabels[optIdx] ?? opt.label;
+                  const selected = currentResp?.mcqAnswer === opt.label;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => setMCQAnswer(opt.label)}
+                      aria-pressed={selected}
+                      className={`w-full text-left rounded-xl border-2 px-4 py-3.5 flex items-start gap-3 transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-[var(--accent-primary)] bg-brand-soft text-brand'
+                          : 'border-slate-300 dark:border-slate-700 bg-white/50 dark:bg-slate-900/40 text-slate-800 dark:text-slate-200 hover:border-[var(--accent-primary)]/60'
+                      }`}
+                    >
+                      <span className="font-mono-num font-bold shrink-0">{displayLbl})</span>
+                      <div className="flex-1 min-w-0">
+                        <BilingualText
+                          language={language}
+                          en={opt.textEn}
+                          ar={opt.textAr}
+                          className="text-sm sm:text-base font-medium"
+                          arClassName="text-xs"
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           {question.type === 'short' && (
             <div className="space-y-2">
@@ -1022,6 +1104,7 @@ export function ExamSimulationView({
               mode="exam"
               flaggedIds={activeExam.flaggedIds}
               doneIds={doneIds}
+              mcqOrderMap={activeExam.mcqOrderMap}
               maxHeightClass="max-h-[calc(100vh-240px)]"
               onJump={goTo}
               onSelectTF={(qId, val) => setTFAnswerById(qId, val)}
@@ -1117,6 +1200,7 @@ export function ExamSimulationView({
                   mode="exam"
                   flaggedIds={activeExam.flaggedIds}
                   doneIds={doneIds}
+                  mcqOrderMap={activeExam.mcqOrderMap}
                   maxHeightClass="max-h-[58vh]"
                   onJump={goTo}
                   onSelectTF={(qId, val) => setTFAnswerById(qId, val)}

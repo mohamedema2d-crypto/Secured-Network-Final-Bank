@@ -45,10 +45,33 @@ import {
   shuffleArray,
 } from '../utils/examLogic';
 import { playCorrectSound, playWrongSound } from '../utils/sound';
+import { loadQuizPrefs, saveQuizPrefs } from '../utils/storage';
 import { BilingualText } from './BilingualText';
 import { BubbleSheet, getObjectiveQuestionCount } from './BubbleSheet';
 import { DiagramRenderer } from './DiagramRenderer';
 import testThreatScannerImg from '../assets/images/test_threat_scanner_1798579085714.jpg';
+
+function buildOptionOrderMaps(
+  ids: string[] | null | undefined,
+  enabled: boolean
+): {
+  mcqOrderMap: Record<string, ('A' | 'B' | 'C' | 'D')[]>;
+  tfOrderMap: Record<string, boolean[]>;
+} {
+  const mcqOrderMap: Record<string, ('A' | 'B' | 'C' | 'D')[]> = {};
+  const tfOrderMap: Record<string, boolean[]> = {};
+  if (!enabled || !ids || ids.length === 0) return { mcqOrderMap, tfOrderMap };
+  for (const id of ids) {
+    const q = QUESTION_MAP[id];
+    if (!q) continue;
+    if (q.type === 'mcq') {
+      mcqOrderMap[id] = shuffleArray(q.options.map((o) => o.label));
+    } else if (q.type === 'tf') {
+      tfOrderMap[id] = shuffleArray([true, false]);
+    }
+  }
+  return { mcqOrderMap, tfOrderMap };
+}
 
 export type SelfTestFocus =
   | 'mixed'
@@ -208,12 +231,23 @@ export function SelfTestView({
   const [durationMinutes, setDurationMinutes] = useState<number>(0);
   const [customMinutesInput, setCustomMinutesInput] = useState<string>('0');
   const [shuffleOrder, setShuffleOrder] = useState<boolean>(true);
-  const [shuffleOptions, setShuffleOptions] = useState<boolean>(false);
-  const [feedbackMode, setFeedbackMode] = useState<'instant' | 'deferred'>('instant');
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(
+    () => loadQuizPrefs().shuffleOptions
+  );
+  const [feedbackMode, setFeedbackMode] = useState<'instant' | 'deferred'>(
+    () => loadQuizPrefs().feedbackMode
+  );
 
   const [sessionIds, setSessionIds] = useState<string[] | null>(initialQuestionIds);
-  const [sessionFeedbackMode, setSessionFeedbackMode] = useState<'instant' | 'deferred'>('instant');
-  const [mcqOrderMap, setMcqOrderMap] = useState<Record<string, ('A' | 'B' | 'C' | 'D')[]>>({});
+  const [sessionFeedbackMode, setSessionFeedbackMode] = useState<'instant' | 'deferred'>(() =>
+    loadQuizPrefs().feedbackMode
+  );
+  const [orderMaps, setOrderMaps] = useState<{
+    mcqOrderMap: Record<string, ('A' | 'B' | 'C' | 'D')[]>;
+    tfOrderMap: Record<string, boolean[]>;
+  }>(() => buildOptionOrderMaps(initialQuestionIds, loadQuizPrefs().shuffleOptions));
+  const mcqOrderMap = orderMaps.mcqOrderMap;
+  const tfOrderMap = orderMaps.tfOrderMap;
   const [sessionTimedSeconds, setSessionTimedSeconds] = useState<number>(0);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [startedAt, setStartedAt] = useState<number>(Date.now());
@@ -227,6 +261,16 @@ export function SelfTestView({
 
   const finishedRef = useRef(false);
   const isDeferred = sessionFeedbackMode === 'deferred';
+
+  const updateShuffleOptions = useCallback((next: boolean) => {
+    setShuffleOptions(next);
+    saveQuizPrefs({ ...loadQuizPrefs(), shuffleOptions: next });
+  }, []);
+
+  const updateFeedbackMode = useCallback((next: 'instant' | 'deferred') => {
+    setFeedbackMode(next);
+    saveQuizPrefs({ ...loadQuizPrefs(), feedbackMode: next });
+  }, []);
 
   const focusCounts = useMemo(() => {
     const out: Record<SelfTestFocus, number> = {
@@ -339,19 +383,10 @@ export function SelfTestView({
       const ordered = shuffleOrder ? shuffleArray(poolQuestions) : poolQuestions;
       ids = ordered.slice(0, count).map((q) => q.id);
     }
-    const orderMap: Record<string, ('A' | 'B' | 'C' | 'D')[]> = {};
-    if (shuffleOptions) {
-      for (const id of ids) {
-        const q = QUESTION_MAP[id];
-        if (q && q.type === 'mcq') {
-          orderMap[id] = shuffleArray(q.options.map((o) => o.label));
-        }
-      }
-    }
     const secs = durationMinutes > 0 ? durationMinutes * 60 : 0;
     setSessionIds(ids);
     setSessionFeedbackMode(feedbackMode);
-    setMcqOrderMap(orderMap);
+    setOrderMaps(buildOptionOrderMaps(ids, shuffleOptions));
     setSessionTimedSeconds(secs);
     setRemainingSeconds(secs);
     setStartedAt(Date.now());
@@ -367,8 +402,8 @@ export function SelfTestView({
   const resetToSetup = () => {
     finishedRef.current = false;
     setSessionIds(null);
-    setSessionFeedbackMode('instant');
-    setMcqOrderMap({});
+    setSessionFeedbackMode(loadQuizPrefs().feedbackMode);
+    setOrderMaps({ mcqOrderMap: {}, tfOrderMap: {} });
     setSessionTimedSeconds(0);
     setRemainingSeconds(0);
     setResponses({});
@@ -751,13 +786,13 @@ export function SelfTestView({
                 }`}
               >
                 {language !== 'en'
-                  ? 'أماكن الاختيارات (A/B/C/D)'
-                  : 'Answer Choices Order (MCQ)'}
+                  ? 'أماكن الإجابات (الاختيارات + صح/خطأ)'
+                  : 'Answer Choices Order (MCQ + T/F)'}
               </span>
               <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1">
                 <button
                   type="button"
-                  onClick={() => setShuffleOptions(false)}
+                  onClick={() => updateShuffleOptions(false)}
                   aria-pressed={!shuffleOptions}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
                     !shuffleOptions
@@ -771,7 +806,7 @@ export function SelfTestView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShuffleOptions(true)}
+                  onClick={() => updateShuffleOptions(true)}
                   aria-pressed={shuffleOptions}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
                     shuffleOptions
@@ -785,6 +820,16 @@ export function SelfTestView({
                   </span>
                 </button>
               </div>
+              <p
+                dir={language !== 'en' ? 'rtl' : 'ltr'}
+                className={`text-[11px] text-[var(--text-muted)] ${
+                  language !== 'en' ? 'font-arabic text-right' : ''
+                }`}
+              >
+                {language !== 'en'
+                  ? 'يُحفظ تلقائياً ويُطبّق على كل الاختبارات، الشابترات، بنك الأخطاء، ومحاكاة الامتحان.'
+                  : 'Saved automatically and applied to all quizzes, chapter tests, mistakes drills, and exams.'}
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -801,7 +846,7 @@ export function SelfTestView({
               <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1">
                 <button
                   type="button"
-                  onClick={() => setFeedbackMode('instant')}
+                  onClick={() => updateFeedbackMode('instant')}
                   aria-pressed={feedbackMode === 'instant'}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
                     feedbackMode === 'instant'
@@ -816,7 +861,7 @@ export function SelfTestView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFeedbackMode('deferred')}
+                  onClick={() => updateFeedbackMode('deferred')}
                   aria-pressed={feedbackMode === 'deferred'}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
                     feedbackMode === 'deferred'
@@ -1287,10 +1332,10 @@ export function SelfTestView({
         {/* T/F choices */}
         {question.type === 'tf' && (
           <div className="grid grid-cols-2 gap-3 pt-1">
-            {[
-              { val: true, en: 'TRUE', ar: 'صح' },
-              { val: false, en: 'FALSE', ar: 'خطأ' },
-            ].map((choice) => {
+            {(tfOrderMap[question.id] ?? [true, false]).map((val) => {
+              const choice = val
+                ? { val: true, en: 'TRUE', ar: 'صح' }
+                : { val: false, en: 'FALSE', ar: 'خطأ' };
               const picked = currentResp?.tfAnswer === choice.val;
               const isRightChoice = question.answer === choice.val;
               let cls =
