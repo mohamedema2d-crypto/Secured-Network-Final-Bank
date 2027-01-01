@@ -12,6 +12,8 @@ export interface BubbleSheetProps {
   mode: 'exam' | 'practice';
   flaggedIds?: string[];
   doneIds?: string[];
+  mcqOrderMap?: Record<string, ('A' | 'B' | 'C' | 'D')[]>;
+  showFlagLegend?: boolean;
   maxHeightClass?: string;
   onJump: (index: number) => void;
   onSelectTF: (questionId: string, val: boolean, index: number) => void;
@@ -43,6 +45,8 @@ export function BubbleSheet({
   mode,
   flaggedIds = [],
   doneIds = [],
+  mcqOrderMap,
+  showFlagLegend = true,
   maxHeightClass = 'max-h-[60vh]',
   onJump,
   onSelectTF,
@@ -182,10 +186,12 @@ export function BubbleSheet({
                 <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent-primary)]" />
                 {language !== 'en' ? 'مظلّل' : 'Marked'}
               </span>
-              <span className="inline-flex items-center gap-1">
-                <Flag className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
-                {language !== 'en' ? 'مراجعة' : 'Flagged'}
-              </span>
+              {showFlagLegend && (
+                <span className="inline-flex items-center gap-1">
+                  <Flag className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
+                  {language !== 'en' ? 'مراجعة' : 'Flagged'}
+                </span>
+              )}
               <span className="inline-flex items-center gap-1">
                 <Check className="h-2.5 w-2.5 text-[#059669] dark:text-[#34D399]" />
                 {language !== 'en' ? 'منتهي' : 'Done'}
@@ -295,9 +301,11 @@ export function BubbleSheet({
                     </button>
 
                     <div className="flex items-center justify-center gap-2">
-                      {MCQ_LABELS.map((lbl) => {
-                        const isPicked = picked === lbl;
-                        const isCorrectOpt = lbl === question.correctLabel;
+                      {MCQ_LABELS.map((displayLbl, optIdx) => {
+                        const orderForQ = mcqOrderMap?.[id];
+                        const canonicalLbl = orderForQ?.[optIdx] ?? displayLbl;
+                        const isPicked = picked === canonicalLbl;
+                        const isCorrectOpt = canonicalLbl === question.correctLabel;
 
                         let bubbleCls =
                           'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-brand hover:bg-[var(--accent-soft)]/50';
@@ -327,17 +335,17 @@ export function BubbleSheet({
 
                         return (
                           <button
-                            key={lbl}
+                            key={displayLbl}
                             type="button"
                             disabled={locked}
                             aria-pressed={isPicked}
-                            aria-label={`Question ${index + 1}, option ${lbl}`}
-                            onClick={() => onSelectMCQ(id, lbl, index)}
+                            aria-label={`Question ${index + 1}, option ${displayLbl}`}
+                            onClick={() => onSelectMCQ(id, canonicalLbl, index)}
                             className={`h-8 w-8 rounded-full border-2 font-mono-num text-[11px] font-extrabold flex items-center justify-center transition-all duration-150 ${
                               locked ? 'cursor-default' : 'cursor-pointer active:scale-95'
                             } ${bubbleCls}`}
                           >
-                            {lbl}
+                            {displayLbl}
                           </button>
                         );
                       })}

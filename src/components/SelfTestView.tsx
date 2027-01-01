@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   CircleDot,
   Clock,
+  EyeOff,
   FileText,
   Flame,
   Grid2x2,
@@ -18,6 +19,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Send,
   Shuffle,
   Sparkles,
   ToggleLeft,
@@ -206,8 +208,12 @@ export function SelfTestView({
   const [durationMinutes, setDurationMinutes] = useState<number>(0);
   const [customMinutesInput, setCustomMinutesInput] = useState<string>('0');
   const [shuffleOrder, setShuffleOrder] = useState<boolean>(true);
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(false);
+  const [feedbackMode, setFeedbackMode] = useState<'instant' | 'deferred'>('instant');
 
   const [sessionIds, setSessionIds] = useState<string[] | null>(initialQuestionIds);
+  const [sessionFeedbackMode, setSessionFeedbackMode] = useState<'instant' | 'deferred'>('instant');
+  const [mcqOrderMap, setMcqOrderMap] = useState<Record<string, ('A' | 'B' | 'C' | 'D')[]>>({});
   const [sessionTimedSeconds, setSessionTimedSeconds] = useState<number>(0);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [startedAt, setStartedAt] = useState<number>(Date.now());
@@ -220,6 +226,7 @@ export function SelfTestView({
   const [showMobileBubble, setShowMobileBubble] = useState<boolean>(false);
 
   const finishedRef = useRef(false);
+  const isDeferred = sessionFeedbackMode === 'deferred';
 
   const focusCounts = useMemo(() => {
     const out: Record<SelfTestFocus, number> = {
@@ -332,8 +339,19 @@ export function SelfTestView({
       const ordered = shuffleOrder ? shuffleArray(poolQuestions) : poolQuestions;
       ids = ordered.slice(0, count).map((q) => q.id);
     }
+    const orderMap: Record<string, ('A' | 'B' | 'C' | 'D')[]> = {};
+    if (shuffleOptions) {
+      for (const id of ids) {
+        const q = QUESTION_MAP[id];
+        if (q && q.type === 'mcq') {
+          orderMap[id] = shuffleArray(q.options.map((o) => o.label));
+        }
+      }
+    }
     const secs = durationMinutes > 0 ? durationMinutes * 60 : 0;
     setSessionIds(ids);
+    setSessionFeedbackMode(feedbackMode);
+    setMcqOrderMap(orderMap);
     setSessionTimedSeconds(secs);
     setRemainingSeconds(secs);
     setStartedAt(Date.now());
@@ -349,6 +367,8 @@ export function SelfTestView({
   const resetToSetup = () => {
     finishedRef.current = false;
     setSessionIds(null);
+    setSessionFeedbackMode('instant');
+    setMcqOrderMap({});
     setSessionTimedSeconds(0);
     setRemainingSeconds(0);
     setResponses({});
@@ -388,58 +408,68 @@ export function SelfTestView({
     (qId: string, val: boolean, targetIndex: number) => {
       const targetQ = QUESTION_MAP[qId];
       if (!targetQ || targetQ.type !== 'tf') return;
-      if (typeof responses[qId]?.tfAnswer === 'boolean') return;
-      const isCorrect = val === targetQ.answer;
+      if (!isDeferred && typeof responses[qId]?.tfAnswer === 'boolean') return;
       setResponses((prev) => ({
         ...prev,
         [qId]: { ...prev[qId], tfAnswer: val },
       }));
       setRevealedShort(false);
       setCurrentIndex(targetIndex);
+      if (isDeferred) {
+        setFeedbackAnim(null);
+        return;
+      }
+      const isCorrect = val === targetQ.answer;
       setFeedbackAnim(isCorrect ? 'pulse' : 'shake');
       setStreak((s) => (isCorrect ? s + 1 : 0));
       if (isCorrect) playCorrectSound(soundEnabled);
       else playWrongSound(soundEnabled);
       onRecordOutcome?.(qId, isCorrect);
     },
-    [responses, soundEnabled, onRecordOutcome]
+    [isDeferred, responses, soundEnabled, onRecordOutcome]
   );
 
   const handleMCQSelectById = useCallback(
     (qId: string, label: 'A' | 'B' | 'C' | 'D', targetIndex: number) => {
       const targetQ = QUESTION_MAP[qId];
       if (!targetQ || targetQ.type !== 'mcq') return;
-      if (responses[qId]?.mcqAnswer) return;
-      const isCorrect = label === targetQ.correctLabel;
+      if (!isDeferred && responses[qId]?.mcqAnswer) return;
       setResponses((prev) => ({
         ...prev,
         [qId]: { ...prev[qId], mcqAnswer: label },
       }));
       setRevealedShort(false);
       setCurrentIndex(targetIndex);
+      if (isDeferred) {
+        setFeedbackAnim(null);
+        return;
+      }
+      const isCorrect = label === targetQ.correctLabel;
       setFeedbackAnim(isCorrect ? 'pulse' : 'shake');
       setStreak((s) => (isCorrect ? s + 1 : 0));
       if (isCorrect) playCorrectSound(soundEnabled);
       else playWrongSound(soundEnabled);
       onRecordOutcome?.(qId, isCorrect);
     },
-    [responses, soundEnabled, onRecordOutcome]
+    [isDeferred, responses, soundEnabled, onRecordOutcome]
   );
 
   const handleTFSelect = useCallback(
     (val: boolean) => {
-      if (!question || isAnswered || question.type !== 'tf') return;
+      if (!question || question.type !== 'tf') return;
+      if (!isDeferred && isAnswered) return;
       handleTFSelectById(currentId, val, currentIndex);
     },
-    [isAnswered, question, currentId, currentIndex, handleTFSelectById]
+    [isDeferred, isAnswered, question, currentId, currentIndex, handleTFSelectById]
   );
 
   const handleMCQSelect = useCallback(
     (label: 'A' | 'B' | 'C' | 'D') => {
-      if (!question || isAnswered || question.type !== 'mcq') return;
+      if (!question || question.type !== 'mcq') return;
+      if (!isDeferred && isAnswered) return;
       handleMCQSelectById(currentId, label, currentIndex);
     },
-    [isAnswered, question, currentId, currentIndex, handleMCQSelectById]
+    [isDeferred, isAnswered, question, currentId, currentIndex, handleMCQSelectById]
   );
 
   const handleShortGrade = useCallback(
@@ -480,23 +510,27 @@ export function SelfTestView({
         handleNext();
         return;
       }
-      if (!isAnswered && question.type === 'tf') {
+      if ((isDeferred || !isAnswered) && question.type === 'tf') {
         if (e.key.toLowerCase() === 't') handleTFSelect(true);
         if (e.key.toLowerCase() === 'f') handleTFSelect(false);
-      } else if (!isAnswered && question.type === 'mcq') {
-        const map: Record<string, 'A' | 'B' | 'C' | 'D'> = {
-          '1': 'A',
-          '2': 'B',
-          '3': 'C',
-          '4': 'D',
+      } else if ((isDeferred || !isAnswered) && question.type === 'mcq') {
+        const idxMap: Record<string, number> = {
+          '1': 0,
+          '2': 1,
+          '3': 2,
+          '4': 3,
         };
-        const label = map[e.key];
-        if (label) handleMCQSelect(label);
+        const pos = idxMap[e.key];
+        if (pos !== undefined) {
+          const orderForQ = mcqOrderMap[question.id];
+          const canonicalLabel = orderForQ?.[pos] ?? question.options[pos]?.label;
+          if (canonicalLabel) handleMCQSelect(canonicalLabel);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hasSession, question, isAnswered, handleNext, handleTFSelect, handleMCQSelect]);
+  }, [hasSession, question, isDeferred, isAnswered, mcqOrderMap, handleNext, handleTFSelect, handleMCQSelect]);
 
   // Setup Screen
   if (!sessionIds || sessionIds.length === 0 || !question) {
@@ -704,6 +738,110 @@ export function SelfTestView({
                     : language !== 'en' ? 'بالترتيب' : 'Sequential'}
                 </span>
               </button>
+            </div>
+          </div>
+
+          {/* Optional Exam-Style Controls: Shuffle Choices & Deferred Grading */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[var(--border-hairline)]">
+            <div className="space-y-1.5">
+              <span
+                dir={language !== 'en' ? 'rtl' : 'ltr'}
+                className={`block text-xs font-semibold text-[var(--text-secondary)] ${
+                  language !== 'en' ? 'font-arabic text-right' : ''
+                }`}
+              >
+                {language !== 'en'
+                  ? 'أماكن الاختيارات (A/B/C/D)'
+                  : 'Answer Choices Order (MCQ)'}
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1">
+                <button
+                  type="button"
+                  onClick={() => setShuffleOptions(false)}
+                  aria-pressed={!shuffleOptions}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                    !shuffleOptions
+                      ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span className={language !== 'en' ? 'font-arabic' : ''}>
+                    {language !== 'en' ? 'الترتيب الأصلي' : 'Original'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShuffleOptions(true)}
+                  aria-pressed={shuffleOptions}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                    shuffleOptions
+                      ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Shuffle className="h-3 w-3 shrink-0" />
+                  <span className={language !== 'en' ? 'font-arabic' : ''}>
+                    {language !== 'en' ? 'تبديل الأماكن' : 'Shuffle Choices'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span
+                dir={language !== 'en' ? 'rtl' : 'ltr'}
+                className={`block text-xs font-semibold text-[var(--text-secondary)] ${
+                  language !== 'en' ? 'font-arabic text-right' : ''
+                }`}
+              >
+                {language !== 'en'
+                  ? 'موعد معرفة النتيجة'
+                  : 'Feedback & Grading'}
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1">
+                <button
+                  type="button"
+                  onClick={() => setFeedbackMode('instant')}
+                  aria-pressed={feedbackMode === 'instant'}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                    feedbackMode === 'instant'
+                      ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Zap className="h-3 w-3 shrink-0" />
+                  <span className={language !== 'en' ? 'font-arabic' : ''}>
+                    {language !== 'en' ? 'تصحيح فوري' : 'Instant'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeedbackMode('deferred')}
+                  aria-pressed={feedbackMode === 'deferred'}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                    feedbackMode === 'deferred'
+                      ? 'bg-[var(--bg-surface)] text-brand shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <EyeOff className="h-3 w-3 shrink-0" />
+                  <span className={language !== 'en' ? 'font-arabic' : ''}>
+                    {language !== 'en' ? 'بعد الانتهاء' : 'After Finish'}
+                  </span>
+                </button>
+              </div>
+              {feedbackMode === 'deferred' && (
+                <p
+                  dir={language !== 'en' ? 'rtl' : 'ltr'}
+                  className={`text-[11px] text-[var(--text-muted)] ${
+                    language !== 'en' ? 'font-arabic text-right' : ''
+                  }`}
+                >
+                  {language !== 'en'
+                    ? 'زي الامتحان: لا تظهر الإجابات أو التصحيح إلا بعد التسليم، وتقدر تغيّر إجابتك بحرية.'
+                    : 'Exam-style: no answers or grading shown until you finish, and you can change choices freely.'}
+                </p>
+              )}
             </div>
           </div>
 
@@ -950,10 +1088,18 @@ export function SelfTestView({
               <CheckCircle2 className="h-3.5 w-3.5" />
               {completedCount}/{sessionIds.length} {language !== 'en' ? 'تم' : 'done'}
             </span>
-            {streak >= 1 && (
+            {!isDeferred && streak >= 1 && (
               <span className="inline-flex items-center gap-1 font-mono-num font-bold text-amber-600 dark:text-amber-400">
                 <Flame className="h-3.5 w-3.5" />
                 {streak}
+              </span>
+            )}
+            {isDeferred && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent-primary)]/35 bg-brand-soft px-2 py-0.5 text-[11px] font-semibold text-brand">
+                <EyeOff className="h-3 w-3" />
+                <span className={language !== 'en' ? 'font-arabic' : ''}>
+                  {language !== 'en' ? 'وضع الامتحان' : 'Exam-Style'}
+                </span>
               </span>
             )}
           </div>
@@ -970,14 +1116,28 @@ export function SelfTestView({
                 </span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={onToggleSound}
-              aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
-              className="inline-flex items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-muted)] hover:text-brand transition-colors cursor-pointer"
-            >
-              {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-            </button>
+            {isDeferred && (
+              <button
+                type="button"
+                onClick={completeSession}
+                className="inline-flex items-center gap-1.5 rounded-lg btn-brand px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <Send className="h-3 w-3" />
+                <span className={language !== 'en' ? 'font-arabic' : ''}>
+                  {language !== 'en' ? 'إنهاء وتسليم' : 'Submit'}
+                </span>
+              </button>
+            )}
+            {!isDeferred && (
+              <button
+                type="button"
+                onClick={onToggleSound}
+                aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+                className="inline-flex items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-muted)] hover:text-brand transition-colors cursor-pointer"
+              >
+                {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              </button>
+            )}
             <button
               type="button"
               onClick={resetToSetup}
@@ -1135,7 +1295,11 @@ export function SelfTestView({
               const isRightChoice = question.answer === choice.val;
               let cls =
                 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]';
-              if (isAnswered) {
+              if (isDeferred) {
+                if (picked) {
+                  cls = 'border-[var(--accent-primary)] bg-brand-soft text-brand';
+                }
+              } else if (isAnswered) {
                 if (isRightChoice) {
                   cls =
                     'border-[#059669] bg-[#ECFDF5] dark:bg-[#064E3B]/35 text-[#047857] dark:text-[#6EE7B7]';
@@ -1146,11 +1310,13 @@ export function SelfTestView({
                   cls = 'border-[var(--border-hairline)] opacity-50';
                 }
               }
+              const locked = !isDeferred && isAnswered;
               return (
                 <button
                   key={String(choice.val)}
                   type="button"
-                  disabled={isAnswered}
+                  disabled={locked}
+                  aria-pressed={picked}
                   onClick={() => handleTFSelect(choice.val)}
                   className={`rounded-2xl border-2 py-4 px-4 font-bold transition-all cursor-pointer disabled:cursor-default ${cls}`}
                 >
@@ -1165,65 +1331,85 @@ export function SelfTestView({
         )}
 
         {/* MCQ choices */}
-        {question.type === 'mcq' && (
-          <div className="space-y-2.5 pt-1">
-            {question.options.map((opt) => {
-              const picked = currentResp?.mcqAnswer === opt.label;
-              const isRightChoice = opt.label === question.correctLabel;
-              let cls =
-                'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]';
-              if (isAnswered) {
-                if (isRightChoice) {
-                  cls =
-                    'border-2 border-[#059669] border-s-4 border-s-[#059669] bg-[#ECFDF5] dark:bg-[#064E3B]/40 text-[#064E3B] dark:text-[#ECFDF5] shadow-sm';
-                } else if (picked) {
-                  cls =
-                    'border-2 border-[#DC2626] border-s-4 border-s-[#DC2626] bg-[#FEF2F2] dark:bg-[#7F1D1D]/35 text-[#991B1B] dark:text-[#FCA5A5]';
-                } else {
-                  cls = 'border-[var(--border-hairline)] opacity-55';
+        {question.type === 'mcq' && (() => {
+          const displayLabels: readonly ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
+          const orderForQ = mcqOrderMap[question.id];
+          const orderedOptions = orderForQ
+            ? orderForQ
+                .map((lbl) => question.options.find((o) => o.label === lbl))
+                .filter((o): o is NonNullable<typeof o> => Boolean(o))
+            : question.options;
+          return (
+            <div className="space-y-2.5 pt-1">
+              {orderedOptions.map((opt, optIdx) => {
+                const displayLbl = displayLabels[optIdx] ?? opt.label;
+                const picked = currentResp?.mcqAnswer === opt.label;
+                const isRightChoice = opt.label === question.correctLabel;
+                let cls =
+                  'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]';
+                if (isDeferred) {
+                  if (picked) {
+                    cls = 'border-2 border-[var(--accent-primary)] bg-brand-soft text-brand';
+                  }
+                } else if (isAnswered) {
+                  if (isRightChoice) {
+                    cls =
+                      'border-2 border-[#059669] border-s-4 border-s-[#059669] bg-[#ECFDF5] dark:bg-[#064E3B]/40 text-[#064E3B] dark:text-[#ECFDF5] shadow-sm';
+                  } else if (picked) {
+                    cls =
+                      'border-2 border-[#DC2626] border-s-4 border-s-[#DC2626] bg-[#FEF2F2] dark:bg-[#7F1D1D]/35 text-[#991B1B] dark:text-[#FCA5A5]';
+                  } else {
+                    cls = 'border-[var(--border-hairline)] opacity-55';
+                  }
                 }
-              }
-              return (
-                <button
-                  key={opt.label}
-                  type="button"
-                  disabled={isAnswered}
-                  onClick={() => handleMCQSelect(opt.label)}
-                  className={`w-full flex items-start gap-3 rounded-2xl border p-4 text-left transition-all cursor-pointer disabled:cursor-default ${cls}`}
-                >
-                  <span
-                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono-num text-xs font-extrabold mt-0.5 ${
-                      isAnswered && isRightChoice
-                        ? 'bg-[#059669] text-white'
-                        : isAnswered && picked && !isRightChoice
-                          ? 'bg-[#DC2626] text-white'
-                          : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                    }`}
+                const locked = !isDeferred && isAnswered;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    disabled={locked}
+                    aria-pressed={picked}
+                    onClick={() => handleMCQSelect(opt.label)}
+                    className={`w-full flex items-start gap-3 rounded-2xl border p-4 text-left transition-all cursor-pointer disabled:cursor-default ${cls}`}
                   >
-                    {opt.label}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <BilingualText
-                      language={language}
-                      en={opt.textEn}
-                      ar={opt.textAr}
-                      className={`text-sm sm:text-base ${isAnswered && isRightChoice ? 'font-bold' : 'font-medium'}`}
-                    />
-                  </div>
-                  {isAnswered && isRightChoice && (
-                    <span className="inline-flex items-center gap-1 shrink-0 rounded-md bg-[#059669] px-1.5 py-0.5 text-[10px] font-bold text-white mt-0.5">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>{language === 'ar' ? 'صح' : 'Answer'}</span>
+                    <span
+                      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono-num text-xs font-extrabold mt-0.5 ${
+                        isDeferred
+                          ? picked
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on)]'
+                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                          : isAnswered && isRightChoice
+                            ? 'bg-[#059669] text-white'
+                            : isAnswered && picked && !isRightChoice
+                              ? 'bg-[#DC2626] text-white'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {displayLbl}
                     </span>
-                  )}
-                  {isAnswered && picked && !isRightChoice && (
-                    <XCircle className="h-5 w-5 shrink-0 text-[#DC2626] dark:text-[#F87171] mt-0.5" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
+                    <div className="flex-1 min-w-0">
+                      <BilingualText
+                        language={language}
+                        en={opt.textEn}
+                        ar={opt.textAr}
+                        className={`text-sm sm:text-base ${!isDeferred && isAnswered && isRightChoice ? 'font-bold' : 'font-medium'}`}
+                      />
+                    </div>
+                    {!isDeferred && isAnswered && isRightChoice && (
+                      <span className="inline-flex items-center gap-1 shrink-0 rounded-md bg-[#059669] px-1.5 py-0.5 text-[10px] font-bold text-white mt-0.5">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>{language === 'ar' ? 'صح' : 'Answer'}</span>
+                      </span>
+                    )}
+                    {!isDeferred && isAnswered && picked && !isRightChoice && (
+                      <XCircle className="h-5 w-5 shrink-0 text-[#DC2626] dark:text-[#F87171] mt-0.5" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {/* Short answer self-grading */}
         {question.type === 'short' && (
@@ -1240,12 +1426,27 @@ export function SelfTestView({
               }
               placeholder={
                 language !== 'en'
-                  ? 'اكتب إجابتك هنا بالعربي أو الإنجليزي قبل عرض الإجابة النموذجية...'
-                  : 'Type your answer here before revealing the model answer...'
+                  ? isDeferred
+                    ? 'اكتب إجابتك هنا بالعربي أو الإنجليزي (تظهر الإجابة النموذجية بعد إنهاء الاختبار)...'
+                    : 'اكتب إجابتك هنا بالعربي أو الإنجليزي قبل عرض الإجابة النموذجية...'
+                  : isDeferred
+                    ? 'Type your answer here (model answer and self-grading unlock after finishing)...'
+                    : 'Type your answer here before revealing the model answer...'
               }
               className="font-arabic w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-3.5 text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
-            {!revealedShort ? (
+            {isDeferred ? (
+              <p
+                dir={language !== 'en' ? 'rtl' : 'ltr'}
+                className={`text-xs text-[var(--text-muted)] ${
+                  language !== 'en' ? 'font-arabic text-right' : ''
+                }`}
+              >
+                {language !== 'en'
+                  ? 'إجابتك محفوظة تلقائياً — تظهر الإجابة النموذجية وتقييمك لنفسك بعد إنهاء الاختبار.'
+                  : 'Your answer is saved — model answer and self-grading appear after you finish the test.'}
+              </p>
+            ) : !revealedShort ? (
               <button
                 type="button"
                 onClick={() => setRevealedShort(true)}
@@ -1315,7 +1516,7 @@ export function SelfTestView({
         )}
 
         {/* Instant feedback panel */}
-        {isAnswered && question.type !== 'short' && (
+        {!isDeferred && isAnswered && question.type !== 'short' && (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1358,13 +1559,20 @@ export function SelfTestView({
                   )}
                 </p>
               )}
-              {question.type === 'mcq' && (
-                <p className="text-xs sm:text-sm font-bold text-[#047857] dark:text-[#6EE7B7]">
-                  <span dir="ltr">
-                    Correct Answer: {question.correctLabel}) {question.options.find((o) => o.label === question.correctLabel)?.textEn}
-                  </span>
-                </p>
-              )}
+              {question.type === 'mcq' && (() => {
+                const displayLabels: readonly ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
+                const orderForQ = mcqOrderMap[question.id];
+                const visualIdx = orderForQ ? orderForQ.indexOf(question.correctLabel) : -1;
+                const shownLabel =
+                  visualIdx >= 0 ? displayLabels[visualIdx] : question.correctLabel;
+                return (
+                  <p className="text-xs sm:text-sm font-bold text-[#047857] dark:text-[#6EE7B7]">
+                    <span dir="ltr">
+                      Correct Answer: {shownLabel}) {question.options.find((o) => o.label === question.correctLabel)?.textEn}
+                    </span>
+                  </p>
+                );
+              })()}
             </div>
 
             <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-3.5 space-y-1">
@@ -1446,8 +1654,10 @@ export function SelfTestView({
             responses={responses}
             currentIndex={currentIndex}
             language={language}
-            mode="practice"
+            mode={isDeferred ? 'exam' : 'practice'}
             doneIds={combinedDoneIds}
+            mcqOrderMap={mcqOrderMap}
+            showFlagLegend={false}
             maxHeightClass="max-h-[calc(100vh-230px)]"
             onJump={(idx) => {
               setRevealedShort(false);
@@ -1500,8 +1710,10 @@ export function SelfTestView({
                 responses={responses}
                 currentIndex={currentIndex}
                 language={language}
-                mode="practice"
+                mode={isDeferred ? 'exam' : 'practice'}
                 doneIds={combinedDoneIds}
+                mcqOrderMap={mcqOrderMap}
+                showFlagLegend={false}
                 maxHeightClass="max-h-[60vh]"
                 onJump={(idx) => {
                   setRevealedShort(false);
