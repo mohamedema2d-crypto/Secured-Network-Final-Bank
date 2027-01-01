@@ -35,6 +35,7 @@ import {
 import type { ChapterId, LanguageMode, Question, QuestionType, Tier } from '../types';
 import { filterQuestions } from '../utils/examLogic';
 import { playFlipSound } from '../utils/sound';
+import { loadStudyState, saveStudyState } from '../utils/storage';
 import { BilingualText } from './BilingualText';
 import { DiagramRenderer } from './DiagramRenderer';
 import { PrintPdfModal, type PrintSectionPreset } from './PrintPdfModal';
@@ -75,28 +76,87 @@ export function StudyView({
   onSaveNote,
   soundEnabled,
 }: StudyViewProps) {
-  const [chapterId, setChapterId] = useState<ChapterId | 'all'>(initialChapter);
-  const [browseAll, setBrowseAll] = useState<boolean>(false);
-  const [typeFilter, setTypeFilter] = useState<QuestionType | 'all'>('all');
-  const [tierFilter, setTierFilter] = useState<Tier | 'all'>('all');
+  const [savedStudy] = useState(() => (initialQuestionId ? null : loadStudyState()));
+  const useSaved = Boolean(
+    savedStudy && (initialChapter === 'all' || savedStudy.chapterId === initialChapter)
+  );
+
+  const [chapterId, setChapterId] = useState<ChapterId | 'all'>(
+    useSaved && savedStudy ? savedStudy.chapterId : initialChapter
+  );
+  const [browseAll, setBrowseAll] = useState<boolean>(
+    useSaved && savedStudy ? savedStudy.browseAll : false
+  );
+  const [typeFilter, setTypeFilter] = useState<QuestionType | 'all'>(
+    useSaved && savedStudy ? savedStudy.typeFilter : 'all'
+  );
+  const [tierFilter, setTierFilter] = useState<Tier | 'all'>(
+    useSaved && savedStudy ? savedStudy.tierFilter : 'all'
+  );
   const [search, setSearch] = useState('');
-  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
-  const [unstudiedOnly, setUnstudiedOnly] = useState(false);
-  const [notesOnly, setNotesOnly] = useState(false);
-  const [diagramsOnly, setDiagramsOnly] = useState(false);
-  const [flaggedNotesOnly, setFlaggedNotesOnly] = useState(false);
+  const [bookmarkedOnly, setBookmarkedOnly] = useState(
+    useSaved && savedStudy ? savedStudy.bookmarkedOnly : false
+  );
+  const [unstudiedOnly, setUnstudiedOnly] = useState(
+    useSaved && savedStudy ? savedStudy.unstudiedOnly : false
+  );
+  const [notesOnly, setNotesOnly] = useState(
+    useSaved && savedStudy ? savedStudy.notesOnly : false
+  );
+  const [diagramsOnly, setDiagramsOnly] = useState(
+    useSaved && savedStudy ? savedStudy.diagramsOnly : false
+  );
+  const [flaggedNotesOnly, setFlaggedNotesOnly] = useState(
+    useSaved && savedStudy ? savedStudy.flaggedNotesOnly : false
+  );
   // Answers are visible immediately in sequence by default; store only explicitly hidden IDs
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
   const [openNoteIds, setOpenNoteIds] = useState<Set<string>>(() => new Set());
-  const [showCheatSheet, setShowCheatSheet] = useState(false);
-  const [viewMode, setViewMode] = useState<'list' | 'flashcards'>('list');
-  const [deckIndex, setDeckIndex] = useState(0);
+  const [showCheatSheet, setShowCheatSheet] = useState(
+    useSaved && savedStudy ? savedStudy.showCheatSheet : false
+  );
+  const [viewMode, setViewMode] = useState<'list' | 'flashcards'>(
+    useSaved && savedStudy ? savedStudy.viewMode : 'list'
+  );
+  const [deckIndex, setDeckIndex] = useState(
+    useSaved && savedStudy ? savedStudy.deckIndex : 0
+  );
   const [isFlipped, setIsFlipped] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [printPreset, setPrintPreset] = useState<PrintSectionPreset>({
     chapterId: 'all',
     typeFilter: 'all',
   });
+
+  useEffect(() => {
+    saveStudyState({
+      chapterId,
+      browseAll,
+      typeFilter,
+      tierFilter,
+      viewMode,
+      deckIndex,
+      diagramsOnly,
+      bookmarkedOnly,
+      unstudiedOnly,
+      notesOnly,
+      flaggedNotesOnly,
+      showCheatSheet,
+    });
+  }, [
+    chapterId,
+    browseAll,
+    typeFilter,
+    tierFilter,
+    viewMode,
+    deckIndex,
+    diagramsOnly,
+    bookmarkedOnly,
+    unstudiedOnly,
+    notesOnly,
+    flaggedNotesOnly,
+    showCheatSheet,
+  ]);
 
   const openPrint = (preset: PrintSectionPreset) => {
     setPrintPreset(preset);

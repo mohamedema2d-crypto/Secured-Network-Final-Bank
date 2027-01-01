@@ -46,7 +46,12 @@ import {
   shuffleArray,
 } from '../utils/examLogic';
 import { playCorrectSound, playWrongSound } from '../utils/sound';
-import { loadQuizPrefs, saveQuizPrefs } from '../utils/storage';
+import {
+  loadActiveSelfTest,
+  loadQuizPrefs,
+  saveActiveSelfTest,
+  saveQuizPrefs,
+} from '../utils/storage';
 import { BilingualText } from './BilingualText';
 import { BubbleSheet, getObjectiveQuestionCount } from './BubbleSheet';
 import { DiagramRenderer } from './DiagramRenderer';
@@ -223,8 +228,23 @@ export function SelfTestView({
   onClearInitial,
   onBack,
 }: SelfTestViewProps) {
-  const [focus, setFocus] = useState<SelfTestFocus>(initialFocus);
-  const [selectedChapter, setSelectedChapter] = useState<ChapterId | 'all'>(initialChapter);
+  const hasFreshInitial = Boolean(initialQuestionIds && initialQuestionIds.length > 0);
+  const [savedSession] = useState(() => (hasFreshInitial ? null : loadActiveSelfTest()));
+  const validFocusIds = useMemo(
+    () => new Set<SelfTestFocus>(FOCUS_CARDS.map((c) => c.id)),
+    []
+  );
+  const restoredFocus: SelfTestFocus =
+    savedSession && validFocusIds.has(savedSession.focus as SelfTestFocus)
+      ? (savedSession.focus as SelfTestFocus)
+      : initialFocus;
+
+  const [focus, setFocus] = useState<SelfTestFocus>(
+    savedSession ? restoredFocus : initialFocus
+  );
+  const [selectedChapter, setSelectedChapter] = useState<ChapterId | 'all'>(
+    savedSession ? savedSession.selectedChapter : initialChapter
+  );
   const [tierFilter, setTierFilter] = useState<Tier | 'all'>('all');
   const [requestedCount, setRequestedCount] = useState<number>(10);
   const [customMcq, setCustomMcq] = useState<number>(5);
@@ -240,30 +260,85 @@ export function SelfTestView({
     () => loadQuizPrefs().feedbackMode
   );
 
-  const [sessionIds, setSessionIds] = useState<string[] | null>(initialQuestionIds);
+  const [sessionIds, setSessionIds] = useState<string[] | null>(
+    hasFreshInitial ? initialQuestionIds : (savedSession?.sessionIds ?? null)
+  );
   const [sessionFeedbackMode, setSessionFeedbackMode] = useState<'instant' | 'deferred'>(() =>
-    loadQuizPrefs().feedbackMode
+    savedSession ? savedSession.sessionFeedbackMode : loadQuizPrefs().feedbackMode
   );
   const [orderMaps, setOrderMaps] = useState<{
     mcqOrderMap: Record<string, ('A' | 'B' | 'C' | 'D')[]>;
     tfOrderMap: Record<string, boolean[]>;
-  }>(() => buildOptionOrderMaps(initialQuestionIds, loadQuizPrefs().shuffleOptions));
+  }>(() =>
+    savedSession
+      ? {
+          mcqOrderMap: savedSession.mcqOrderMap,
+          tfOrderMap: savedSession.tfOrderMap,
+        }
+      : buildOptionOrderMaps(initialQuestionIds, loadQuizPrefs().shuffleOptions)
+  );
   const mcqOrderMap = orderMaps.mcqOrderMap;
   const tfOrderMap = orderMaps.tfOrderMap;
-  const [sessionTimedSeconds, setSessionTimedSeconds] = useState<number>(0);
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
-  const [startedAt, setStartedAt] = useState<number>(Date.now());
-  const [currentIndex, setCurrentIndex] = useState<number>(0);
-  const [responses, setResponses] = useState<Record<string, UserResponse>>({});
-  const [doneIds, setDoneIds] = useState<string[]>([]);
+  const [sessionTimedSeconds, setSessionTimedSeconds] = useState<number>(
+    savedSession ? savedSession.sessionTimedSeconds : 0
+  );
+  const [startedAt, setStartedAt] = useState<number>(() =>
+    savedSession ? savedSession.startedAt : Date.now()
+  );
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(() => {
+    if (savedSession && savedSession.sessionTimedSeconds > 0) {
+      const endsAt = savedSession.startedAt + savedSession.sessionTimedSeconds * 1000;
+      return Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+    }
+    return 0;
+  });
+  const [currentIndex, setCurrentIndex] = useState<number>(
+    savedSession ? savedSession.currentIndex : 0
+  );
+  const [responses, setResponses] = useState<Record<string, UserResponse>>(
+    savedSession ? savedSession.responses : {}
+  );
+  const [doneIds, setDoneIds] = useState<string[]>(savedSession ? savedSession.doneIds : []);
   const [revealedShort, setRevealedShort] = useState<boolean>(false);
   const [feedbackAnim, setFeedbackAnim] = useState<'pulse' | 'shake' | null>(null);
-  const [streak, setStreak] = useState<number>(0);
+  const [streak, setStreak] = useState<number>(savedSession ? savedSession.streak : 0);
   const [showMobileBubble, setShowMobileBubble] = useState<boolean>(false);
   const [printOpen, setPrintOpen] = useState<boolean>(false);
 
   const finishedRef = useRef(false);
   const isDeferred = sessionFeedbackMode === 'deferred';
+
+  // Persist active Self-Test progress so mobile Desktop/Mobile reloads never lose a quiz
+  useEffect(() => {
+    if (finishedRef.current) return;
+    if (!sessionIds || sessionIds.length === 0) return;
+    saveActiveSelfTest({
+      sessionIds,
+      focus,
+      selectedChapter,
+      sessionFeedbackMode,
+      mcqOrderMap: orderMaps.mcqOrderMap,
+      tfOrderMap: orderMaps.tfOrderMap,
+      sessionTimedSeconds,
+      startedAt,
+      currentIndex,
+      responses,
+      doneIds,
+      streak,
+    });
+  }, [
+    sessionIds,
+    focus,
+    selectedChapter,
+    sessionFeedbackMode,
+    orderMaps,
+    sessionTimedSeconds,
+    startedAt,
+    currentIndex,
+    responses,
+    doneIds,
+    streak,
+  ]);
 
   const updateShuffleOptions = useCallback((next: boolean) => {
     setShuffleOptions(next);
@@ -350,8 +425,10 @@ export function SelfTestView({
       submittedAt: Date.now(),
       timeTakenSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
     };
+    saveActiveSelfTest(null);
+    onClearInitial?.();
     onFinish(result);
-  }, [sessionIds, focus, selectedChapter, responses, startedAt, onFinish]);
+  }, [sessionIds, focus, selectedChapter, responses, startedAt, onClearInitial, onFinish]);
 
   // Optional Self-Test countdown timer
   useEffect(() => {
@@ -404,6 +481,7 @@ export function SelfTestView({
 
   const resetToSetup = () => {
     finishedRef.current = false;
+    saveActiveSelfTest(null);
     setSessionIds(null);
     setSessionFeedbackMode(loadQuizPrefs().feedbackMode);
     setOrderMaps({ mcqOrderMap: {}, tfOrderMap: {} });

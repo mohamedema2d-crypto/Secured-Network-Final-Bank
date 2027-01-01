@@ -1,4 +1,15 @@
-import type { AccentPalette, ExamSession, LanguageMode, SessionResult, ThemeMode } from '../types';
+import type {
+  AccentPalette,
+  ChapterId,
+  ExamSession,
+  LanguageMode,
+  QuestionType,
+  SessionResult,
+  ThemeMode,
+  Tier,
+  UserResponse,
+  ViewRoute,
+} from '../types';
 
 const KEYS = {
   theme: 'cst304_theme_v2',
@@ -7,6 +18,9 @@ const KEYS = {
   bookmarks: 'cst304_bookmarks_v1',
   studiedIds: 'cst304_studied_v1',
   activeExam: 'cst304_active_exam_v1',
+  activeSelfTest: 'cst304_active_selftest_v1',
+  uiState: 'cst304_ui_state_v1',
+  studyState: 'cst304_study_state_v1',
   lastResult: 'cst304_last_result_v1',
   history: 'cst304_history_v1',
   mistakes: 'cst304_mistakes_v1',
@@ -280,11 +294,185 @@ export function appendHistory(entry: HistorySummary): HistorySummary[] {
   return next;
 }
 
+export interface PersistedUIState {
+  activeView: ViewRoute;
+  viewHistory: ViewRoute[];
+  showWelcome: boolean;
+  studyInitialChapter: ChapterId | 'all';
+  selfTestFocus: string;
+  selfTestInitialChapter: ChapterId | 'all';
+}
+
+const VALID_VIEWS = new Set<ViewRoute>(['home', 'study', 'self-test', 'exam', 'lab', 'results']);
+const VALID_CHAPTERS = new Set<ChapterId | 'all'>([
+  'all',
+  'core-cia',
+  'threats-attacks',
+  'scanning-risk',
+  'defense-physical-gov',
+  'architecture-defenses',
+]);
+
+export function loadUIState(): PersistedUIState {
+  const fallback: PersistedUIState = {
+    activeView: 'home',
+    viewHistory: ['home'],
+    showWelcome: true,
+    studyInitialChapter: 'all',
+    selfTestFocus: 'mixed',
+    selfTestInitialChapter: 'all',
+  };
+  const saved = safeRead<Partial<PersistedUIState> | null>(KEYS.uiState, null);
+  if (!saved || typeof saved !== 'object') return fallback;
+  const activeView =
+    saved.activeView && VALID_VIEWS.has(saved.activeView) ? saved.activeView : 'home';
+  const rawHistory = Array.isArray(saved.viewHistory)
+    ? saved.viewHistory.filter((v): v is ViewRoute => VALID_VIEWS.has(v))
+    : ['home' as ViewRoute];
+  const viewHistory: ViewRoute[] = rawHistory.length > 0 ? rawHistory.slice(-15) : ['home'];
+  const studyInitialChapter =
+    saved.studyInitialChapter && VALID_CHAPTERS.has(saved.studyInitialChapter)
+      ? saved.studyInitialChapter
+      : 'all';
+  const selfTestInitialChapter =
+    saved.selfTestInitialChapter && VALID_CHAPTERS.has(saved.selfTestInitialChapter)
+      ? saved.selfTestInitialChapter
+      : 'all';
+  return {
+    activeView: activeView === 'results' && !loadLastResult() ? 'home' : activeView,
+    viewHistory,
+    showWelcome: typeof saved.showWelcome === 'boolean' ? saved.showWelcome : true,
+    studyInitialChapter,
+    selfTestFocus: typeof saved.selfTestFocus === 'string' ? saved.selfTestFocus : 'mixed',
+    selfTestInitialChapter,
+  };
+}
+
+export function saveUIState(state: PersistedUIState): void {
+  safeWrite(KEYS.uiState, state);
+}
+
+export interface SavedSelfTestSession {
+  sessionIds: string[];
+  focus: string;
+  selectedChapter: ChapterId | 'all';
+  sessionFeedbackMode: 'instant' | 'deferred';
+  mcqOrderMap: Record<string, ('A' | 'B' | 'C' | 'D')[]>;
+  tfOrderMap: Record<string, boolean[]>;
+  sessionTimedSeconds: number;
+  startedAt: number;
+  currentIndex: number;
+  responses: Record<string, UserResponse>;
+  doneIds: string[];
+  streak: number;
+}
+
+export function loadActiveSelfTest(): SavedSelfTestSession | null {
+  const saved = safeRead<SavedSelfTestSession | null>(KEYS.activeSelfTest, null);
+  if (
+    !saved ||
+    typeof saved !== 'object' ||
+    !Array.isArray(saved.sessionIds) ||
+    saved.sessionIds.length === 0 ||
+    typeof saved.startedAt !== 'number'
+  ) {
+    return null;
+  }
+  const safeIndex =
+    typeof saved.currentIndex === 'number'
+      ? Math.max(0, Math.min(saved.sessionIds.length - 1, saved.currentIndex))
+      : 0;
+  return {
+    sessionIds: saved.sessionIds.filter((id): id is string => typeof id === 'string'),
+    focus: typeof saved.focus === 'string' ? saved.focus : 'mixed',
+    selectedChapter:
+      saved.selectedChapter && VALID_CHAPTERS.has(saved.selectedChapter)
+        ? saved.selectedChapter
+        : 'all',
+    sessionFeedbackMode: saved.sessionFeedbackMode === 'deferred' ? 'deferred' : 'instant',
+    mcqOrderMap: saved.mcqOrderMap && typeof saved.mcqOrderMap === 'object' ? saved.mcqOrderMap : {},
+    tfOrderMap: saved.tfOrderMap && typeof saved.tfOrderMap === 'object' ? saved.tfOrderMap : {},
+    sessionTimedSeconds:
+      typeof saved.sessionTimedSeconds === 'number' && saved.sessionTimedSeconds > 0
+        ? saved.sessionTimedSeconds
+        : 0,
+    startedAt: saved.startedAt,
+    currentIndex: safeIndex,
+    responses: saved.responses && typeof saved.responses === 'object' ? saved.responses : {},
+    doneIds: Array.isArray(saved.doneIds)
+      ? saved.doneIds.filter((id): id is string => typeof id === 'string')
+      : [],
+    streak: typeof saved.streak === 'number' ? saved.streak : 0,
+  };
+}
+
+export function saveActiveSelfTest(session: SavedSelfTestSession | null): void {
+  if (!session) {
+    try {
+      window.localStorage.removeItem(KEYS.activeSelfTest);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  safeWrite(KEYS.activeSelfTest, session);
+}
+
+export interface PersistedStudyState {
+  chapterId: ChapterId | 'all';
+  browseAll: boolean;
+  typeFilter: QuestionType | 'all';
+  tierFilter: Tier | 'all';
+  viewMode: 'list' | 'flashcards';
+  deckIndex: number;
+  diagramsOnly: boolean;
+  bookmarkedOnly: boolean;
+  unstudiedOnly: boolean;
+  notesOnly: boolean;
+  flaggedNotesOnly: boolean;
+  showCheatSheet: boolean;
+}
+
+export function loadStudyState(): PersistedStudyState | null {
+  const saved = safeRead<Partial<PersistedStudyState> | null>(KEYS.studyState, null);
+  if (!saved || typeof saved !== 'object') return null;
+  const chapterId =
+    saved.chapterId && VALID_CHAPTERS.has(saved.chapterId) ? saved.chapterId : 'all';
+  const typeFilter =
+    saved.typeFilter === 'tf' || saved.typeFilter === 'mcq' || saved.typeFilter === 'short'
+      ? saved.typeFilter
+      : 'all';
+  const tierFilter =
+    saved.tierFilter === 'Easy' || saved.tierFilter === 'Medium' || saved.tierFilter === 'Hard'
+      ? saved.tierFilter
+      : 'all';
+  return {
+    chapterId,
+    browseAll: Boolean(saved.browseAll),
+    typeFilter,
+    tierFilter,
+    viewMode: saved.viewMode === 'flashcards' ? 'flashcards' : 'list',
+    deckIndex: typeof saved.deckIndex === 'number' && saved.deckIndex >= 0 ? saved.deckIndex : 0,
+    diagramsOnly: Boolean(saved.diagramsOnly),
+    bookmarkedOnly: Boolean(saved.bookmarkedOnly),
+    unstudiedOnly: Boolean(saved.unstudiedOnly),
+    notesOnly: Boolean(saved.notesOnly),
+    flaggedNotesOnly: Boolean(saved.flaggedNotesOnly),
+    showCheatSheet: Boolean(saved.showCheatSheet),
+  };
+}
+
+export function saveStudyState(state: PersistedStudyState): void {
+  safeWrite(KEYS.studyState, state);
+}
+
 export function clearAllProgress(): void {
   try {
     window.localStorage.removeItem(KEYS.bookmarks);
     window.localStorage.removeItem(KEYS.studiedIds);
     window.localStorage.removeItem(KEYS.activeExam);
+    window.localStorage.removeItem(KEYS.activeSelfTest);
+    window.localStorage.removeItem(KEYS.studyState);
     window.localStorage.removeItem(KEYS.lastResult);
     window.localStorage.removeItem(KEYS.history);
     window.localStorage.removeItem(KEYS.mistakes);

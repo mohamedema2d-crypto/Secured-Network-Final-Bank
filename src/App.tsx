@@ -37,6 +37,7 @@ import {
   loadNotes,
   loadSoundEnabled,
   loadStudiedIds,
+  loadUIState,
   getSystemPrefersDark,
   loadTheme,
   resolveEffectiveTheme,
@@ -50,6 +51,7 @@ import {
   saveSoundEnabled,
   saveStudiedIds,
   saveTheme,
+  saveUIState,
   type DailyProgress,
   type HistorySummary,
 } from './utils/storage';
@@ -64,16 +66,27 @@ const VIEW_ORDER: Record<ViewRoute, number> = {
 };
 
 export default function App() {
-  const [activeView, setActiveView] = useState<ViewRoute>('home');
+  const [initialUI] = useState(() => loadUIState());
+  const [activeView, setActiveView] = useState<ViewRoute>(initialUI.activeView);
   const [navDirection, setNavDirection] = useState<1 | -1>(1);
   const [routePulseKey, setRoutePulseKey] = useState(0);
-  const [viewHistory, setViewHistory] = useState<ViewRoute[]>(['home']);
-  const [studyInitialChapter, setStudyInitialChapter] = useState<ChapterId | 'all'>('all');
+  const [viewHistory, setViewHistory] = useState<ViewRoute[]>(initialUI.viewHistory);
+  const [studyInitialChapter, setStudyInitialChapter] = useState<ChapterId | 'all'>(
+    initialUI.studyInitialChapter
+  );
   const [studyInitialQuestionId, setStudyInitialQuestionId] = useState<string | null>(null);
-  const [selfTestFocus, setSelfTestFocus] = useState<SelfTestFocus>('mixed');
-  const [selfTestInitialChapter, setSelfTestInitialChapter] = useState<ChapterId | 'all'>('all');
+  const [selfTestFocus, setSelfTestFocus] = useState<SelfTestFocus>(
+    (['mixed', 'tf', 'mcq', 'short', 'diagrams', 'hard', 'bookmarks', 'mistakes'].includes(
+      initialUI.selfTestFocus
+    )
+      ? initialUI.selfTestFocus
+      : 'mixed') as SelfTestFocus
+  );
+  const [selfTestInitialChapter, setSelfTestInitialChapter] = useState<ChapterId | 'all'>(
+    initialUI.selfTestInitialChapter
+  );
   const [retryIds, setRetryIds] = useState<string[] | null>(null);
-  const [showWelcome, setShowWelcome] = useState(true);
+  const [showWelcome, setShowWelcome] = useState<boolean>(initialUI.showWelcome);
   const [searchOpen, setSearchOpen] = useState(false);
   const [timerOpen, setTimerOpen] = useState(false);
   const { scrollYProgress } = useScroll();
@@ -141,6 +154,17 @@ export default function App() {
   useEffect(() => {
     saveSoundEnabled(soundEnabled);
   }, [soundEnabled]);
+
+  useEffect(() => {
+    saveUIState({
+      activeView,
+      viewHistory,
+      showWelcome,
+      studyInitialChapter,
+      selfTestFocus,
+      selfTestInitialChapter,
+    });
+  }, [activeView, viewHistory, showWelcome, studyInitialChapter, selfTestFocus, selfTestInitialChapter]);
 
   const pushView = useCallback((nextView: ViewRoute) => {
     setActiveView((current) => {
@@ -407,6 +431,10 @@ export default function App() {
     setActiveExam(null);
     setLastResult(null);
     setHistory([]);
+    setRetryIds(null);
+    setStudyInitialChapter('all');
+    setSelfTestFocus('mixed');
+    setSelfTestInitialChapter('all');
     setDaily(loadDailyProgress());
   };
 
