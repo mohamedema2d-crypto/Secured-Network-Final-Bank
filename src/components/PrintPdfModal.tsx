@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   CheckCircle2,
   CircleDot,
+  Download,
   FileDown,
   FileText,
   KeyRound,
+  Loader2,
   Printer,
+  Share2,
   Shuffle,
   X,
 } from 'lucide-react';
@@ -22,6 +25,7 @@ import type {
   TFQuestion,
 } from '../types';
 import { shuffleArray } from '../utils/examLogic';
+import { generateQuestionsPdf, type GeneratedPdfResult } from '../utils/pdfExport';
 import { loadQuizPrefs } from '../utils/storage';
 
 export interface PrintSectionPreset {
@@ -49,6 +53,17 @@ const MCQ_LABELS: readonly ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
+}
+
+function slugifyFilename(
+  chapterId: ChapterId | 'all',
+  typeFilter: QuestionType | 'all',
+  pdfMode: PdfMode
+): string {
+  const ch = chapterId === 'all' ? 'AllChapters' : `Ch${CHAPTERS.find((c) => c.id === chapterId)?.number ?? ''}`;
+  const t = typeFilter === 'all' ? 'All' : typeFilter.toUpperCase();
+  const m = pdfMode === 'with-answers' ? 'Answers' : 'Exam';
+  return `CST304_${ch}_${t}_${m}.pdf`;
 }
 
 function getSectionHeading(
@@ -127,7 +142,7 @@ function BilingualPrintText({
         </span>
         <span
           dir="ltr"
-          className={`block text-left text-[10px] text-slate-500 font-normal ${ws}`}
+          className={`block text-left text-[10px] text-[#64748B] font-normal ${ws}`}
         >
           {en}
         </span>
@@ -142,7 +157,7 @@ function BilingualPrintText({
       <span
         dir="rtl"
         lang="ar"
-        className={`block text-right font-arabic text-[11px] font-normal text-slate-600 border-r-2 border-slate-300 pr-2 ${ws}`}
+        className={`block text-right font-arabic text-[11px] font-normal text-[#475569] border-r-2 border-[#CBD5E1] pr-2 ${ws}`}
       >
         {ar}
       </span>
@@ -174,9 +189,36 @@ export function PrintPdfModal({
   const [includeBubbleSheet, setIncludeBubbleSheet] = useState<boolean>(true);
   const [includeAnswerKey, setIncludeAnswerKey] = useState<boolean>(true);
 
-  // Sync preset whenever the modal opens
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
+  const [generatedPdf, setGeneratedPdf] = useState<GeneratedPdfResult | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const latestBlobUrlRef = useRef<string | null>(null);
+
+  const revokeGeneratedUrl = (nextUrl: string | null = null) => {
+    if (latestBlobUrlRef.current && latestBlobUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(latestBlobUrlRef.current);
+    }
+    latestBlobUrlRef.current = nextUrl;
+  };
+
+  // Cleanup any active blob URL on unmount
   useEffect(() => {
-    if (!open) return;
+    return () => {
+      revokeGeneratedUrl(null);
+    };
+  }, []);
+
+  // Sync preset whenever the modal opens or closes
+  useEffect(() => {
+    if (!open) {
+      revokeGeneratedUrl(null);
+      setGeneratedPdf(null);
+      setExportError(null);
+      setProgress(null);
+      return;
+    }
     setChapterId(preset.chapterId);
     setTypeFilter(preset.typeFilter);
     setDiagramsOnly(Boolean(preset.diagramsOnly));
@@ -186,9 +228,35 @@ export function PrintPdfModal({
     setPrintLang(language);
     setShuffleChoices(loadQuizPrefs().shuffleOptions);
     setShuffleSeed((s) => s + 1);
+    revokeGeneratedUrl(null);
+    setGeneratedPdf(null);
+    setExportError(null);
+    setProgress(null);
   }, [open, preset, language]);
 
-  // Toggle body class so @media print isolates #print-sheet cleanly
+  // Clear previously generated PDF whenever the user changes any option so download link never goes stale
+  useEffect(() => {
+    if (!open) return;
+    revokeGeneratedUrl(null);
+    setGeneratedPdf(null);
+    setExportError(null);
+  }, [
+    open,
+    chapterId,
+    typeFilter,
+    diagramsOnly,
+    bookmarkedOnly,
+    mistakesOnly,
+    useCustomIds,
+    pdfMode,
+    printLang,
+    shuffleChoices,
+    shuffleSeed,
+    includeBubbleSheet,
+    includeAnswerKey,
+  ]);
+
+  // Toggle body class so @media print isolates #print-sheet cleanly for desktop print fallback
   useEffect(() => {
     if (!open) {
       document.body.classList.remove('has-print-sheet');
@@ -252,7 +320,7 @@ export function PrintPdfModal({
     };
   }, [selectedQuestions]);
 
-  // Option order map for shuffled PDF printing (synced between questions, bubble sheet & answer key!)
+  // Option order map for shuffled PDF printing (synced between questions, bubble sheet & answer key)
   const mcqOrderMap = useMemo(() => {
     const map: Record<string, ('A' | 'B' | 'C' | 'D')[]> = {};
     if (!shuffleChoices) return map;
@@ -279,11 +347,76 @@ export function PrintPdfModal({
     day: 'numeric',
   });
 
-  const handlePrint = () => {
+  const handleDownloadPdf = async () => {
+    if (selectedQuestions.length === 0 || isExporting) return;
+    setIsExporting(true);
+    setExportError(null);
+    revokeGeneratedUrl(null);
+    setGeneratedPdf(null);
+    setProgress({ current: 1, total: 1 });
+
+    try {
+      const filename = slugifyFilename(chapterId, typeFilter, pdfMode);
+      const result = await generateQuestionsPdf({
+        titleEn: heading.en,
+        titleAr: heading.ar,
+        language: printLang,
+        mode: pdfMode,
+        mcqItems,
+        tfItems,
+        shortItems,
+        mcqOrderMap,
+        includeBubbleSheet,
+        includeAnswerKey,
+        filename,
+        dateStr,
+        onProgress: (current, total) => setProgress({ current, total }),
+      });
+      revokeGeneratedUrl(result.blobUrl);
+      setGeneratedPdf(result);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message ? err.message : 'PDF export failed';
+      setExportError(msg);
+    } finally {
+      setIsExporting(false);
+      setProgress(null);
+    }
+  };
+
+  const canShareGeneratedFile = useMemo(() => {
+    if (!generatedPdf || typeof navigator === 'undefined' || !navigator.canShare) {
+      return false;
+    }
+    try {
+      const file = new File([generatedPdf.blob], generatedPdf.filename, {
+        type: 'application/pdf',
+      });
+      return navigator.canShare({ files: [file] });
+    } catch {
+      return false;
+    }
+  }, [generatedPdf]);
+
+  const handleSharePdf = async () => {
+    if (!generatedPdf || !navigator.share) return;
+    try {
+      const file = new File([generatedPdf.blob], generatedPdf.filename, {
+        type: 'application/pdf',
+      });
+      await navigator.share({
+        title: generatedPdf.filename,
+        files: [file],
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  };
+
+  // Synchronous fallback for desktop users who want their physical printer directly
+  const handleNativePrint = () => {
     if (selectedQuestions.length === 0) return;
-    window.setTimeout(() => {
-      window.print();
-    }, 80);
+    window.print();
   };
 
   if (!open) return null;
@@ -295,31 +428,34 @@ export function PrintPdfModal({
     return idx >= 0 ? MCQ_LABELS[idx] : q.correctLabel;
   };
 
+  // Lightweight printable DOM portal retained solely for the optional synchronous window.print() fallback
   const printableNode = (
-    <div id="print-sheet" className="hidden print:block bg-white text-slate-900 text-[12px] leading-relaxed">
-      {/* Document Header */}
-      <header className="border-b-2 border-slate-900 pb-3 mb-4">
+    <div
+      id="print-sheet"
+      className="hidden print:block bg-white text-[#0F172A] text-[12px] leading-relaxed"
+    >
+      {/* Document Header Block */}
+      <div className="border-b-2 border-[#0F172A] pb-3 mb-3.5">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            <div className="text-[10px] font-bold uppercase tracking-widest text-[#64748B]">
               CST304 · Secured Network Final Bank
             </div>
-            <h1 dir="ltr" className="text-lg font-extrabold text-slate-900 leading-tight">
+            <h1 dir="ltr" className="text-[18px] font-extrabold text-[#0F172A] leading-tight">
               {heading.en}
             </h1>
             {printLang !== 'en' && (
-              <p dir="rtl" lang="ar" className="font-arabic text-sm font-bold text-slate-700 text-right">
+              <p dir="rtl" lang="ar" className="font-arabic text-[14px] font-bold text-[#334155] text-right">
                 {heading.ar}
               </p>
             )}
           </div>
-          <div className="text-right shrink-0 space-y-0.5 text-[10.5px] font-mono-num text-slate-600">
-            <div className="font-bold text-slate-900">
-              {selectedQuestions.length}{' '}
-              {printLang === 'ar' ? 'سؤال' : 'Questions'}
+          <div className="text-right shrink-0 space-y-1 text-[10.5px] font-mono-num text-[#475569]">
+            <div className="font-bold text-[#0F172A]">
+              {selectedQuestions.length} {printLang === 'ar' ? 'سؤال' : 'Questions'}
             </div>
             <div>{dateStr}</div>
-            <div className="inline-block rounded border border-slate-400 px-1.5 py-0.5 text-[9.5px] font-bold text-slate-800">
+            <div className="inline-block rounded border border-[#64748B] px-1.5 py-0.5 text-[9.5px] font-bold text-[#0F172A]">
               {pdfMode === 'with-answers'
                 ? printLang === 'ar'
                   ? 'ملزمة بالإجابات'
@@ -333,28 +469,32 @@ export function PrintPdfModal({
 
         {/* Name / ID / Score lines for blank exam sheets */}
         {pdfMode === 'exam-blank' && (
-          <div className="mt-3 pt-2.5 border-t border-dashed border-slate-400 grid grid-cols-3 gap-4 text-[11px] font-semibold text-slate-700">
+          <div className="mt-3 pt-2.5 border-t border-dashed border-[#94A3B8] grid grid-cols-3 gap-4 text-[11px] font-semibold text-[#334155]">
             <div>
               {printLang !== 'en' ? 'الاسم / Name:' : 'Name:'}
-              <span className="inline-block w-full border-b border-slate-400 mt-3" />
+              <span className="inline-block w-full border-b border-[#64748B] mt-3" />
             </div>
             <div>
               {printLang !== 'en' ? 'الرقم الجامعي / ID:' : 'Student ID:'}
-              <span className="inline-block w-full border-b border-slate-400 mt-3" />
+              <span className="inline-block w-full border-b border-[#64748B] mt-3" />
             </div>
             <div>
               {printLang !== 'en' ? 'الدرجة / Score:' : 'Score:'}
-              <span className="inline-block w-full border-b border-slate-400 mt-3" />
+              <span className="inline-block w-full border-b border-[#64748B] mt-3" />
             </div>
           </div>
         )}
-      </header>
+      </div>
 
       {/* Section: Multiple Choice */}
       {mcqItems.length > 0 && (
-        <section className="mb-5">
-          <div className="flex items-center justify-between border-b border-slate-300 bg-slate-100 px-2.5 py-1.5 mb-2.5 font-bold text-[11.5px] text-slate-900">
-            <span>Part {1}: Multiple Choice ({mcqItems.length})</span>
+        <>
+          <div
+            data-pdf-block
+            data-pdf-keep-with-next="true"
+            className="flex items-center justify-between border border-[#CBD5E1] bg-[#F1F5F9] rounded px-3 py-1.5 mb-2.5 font-bold text-[11.5px] text-[#0F172A]"
+          >
+            <span>Part 1: Multiple Choice ({mcqItems.length})</span>
             {printLang !== 'en' && (
               <span dir="rtl" lang="ar" className="font-arabic">
                 أسئلة الاختيار من متعدد ({mcqItems.length})
@@ -362,113 +502,119 @@ export function PrintPdfModal({
             )}
           </div>
 
-          <div className="space-y-3">
-            {mcqItems.map(({ num, question }) => {
-              const order = mcqOrderMap[question.id];
-              const orderedOpts = order
-                ? order
-                    .map((lbl) => question.options.find((o) => o.label === lbl))
-                    .filter((o): o is NonNullable<typeof o> => Boolean(o))
-                : question.options;
-              const rightVisualLbl = getVisualCorrectLetter(question);
+          {mcqItems.map(({ num, question }) => {
+            const order = mcqOrderMap[question.id];
+            const orderedOpts = order
+              ? order
+                  .map((lbl) => question.options.find((o) => o.label === lbl))
+                  .filter((o): o is NonNullable<typeof o> => Boolean(o))
+              : question.options;
+            const rightVisualLbl = getVisualCorrectLetter(question);
 
-              return (
-                <article
-                  key={question.id}
-                  className="break-inside-avoid border border-slate-200 rounded-lg p-2.5 space-y-2"
-                >
-                  <div className="flex items-start gap-2">
-                    <span className="font-mono-num font-extrabold text-[11px] bg-slate-900 text-white rounded px-1.5 py-0.5 shrink-0 mt-0.5">
-                      {pad2(num)}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <BilingualPrintText
-                        language={printLang}
-                        en={question.questionEn}
-                        ar={question.questionAr}
-                        className="font-bold text-slate-900 text-[12px]"
-                      />
-                    </div>
-                    <span className="font-mono-num text-[9.5px] text-slate-400 shrink-0">
-                      {question.id}
-                    </span>
+            return (
+              <article
+                key={question.id}
+                data-pdf-block
+                className="break-inside-avoid border border-[#CBD5E1] rounded-lg p-2.5 mb-2.5 bg-white"
+              >
+                <div className="flex items-start gap-2 mb-2">
+                  <span className="font-mono-num font-extrabold text-[10.5px] bg-[#0F172A] text-white rounded px-1.5 py-0.5 shrink-0 mt-0.5">
+                    {pad2(num)}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <BilingualPrintText
+                      language={printLang}
+                      en={question.questionEn}
+                      ar={question.questionAr}
+                      className="font-bold text-[#0F172A] text-[12px]"
+                    />
                   </div>
+                  <span className="font-mono-num text-[9.5px] text-[#94A3B8] shrink-0">
+                    {question.id}
+                  </span>
+                </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pl-7">
-                    {orderedOpts.map((opt, optIdx) => {
-                      const displayLbl = MCQ_LABELS[optIdx] ?? opt.label;
-                      const isRight = opt.label === question.correctLabel;
-                      const highlight = pdfMode === 'with-answers' && isRight;
+                <div className="grid grid-cols-2 gap-1.5 pl-7">
+                  {orderedOpts.map((opt, optIdx) => {
+                    const displayLbl = MCQ_LABELS[optIdx] ?? opt.label;
+                    const isRight = opt.label === question.correctLabel;
+                    const highlight = pdfMode === 'with-answers' && isRight;
 
-                      return (
-                        <div
-                          key={opt.label}
-                          className={`flex items-start gap-1.5 rounded px-2 py-1 text-[11px] border ${
+                    return (
+                      <div
+                        key={opt.label}
+                        className={`flex items-start gap-1.5 rounded px-2 py-1 text-[11px] border ${
+                          highlight
+                            ? 'border-[#047857] bg-[#ECFDF5] text-[#064E3B] font-bold'
+                            : 'border-[#E2E8F0] bg-white text-[#1E293B]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[9px] font-mono-num font-bold mt-0.5 ${
                             highlight
-                              ? 'border-emerald-700 bg-emerald-50 text-emerald-950 font-bold'
-                              : 'border-slate-200 bg-white text-slate-800'
+                              ? 'border-[#047857] bg-[#047857] text-white'
+                              : 'border-[#64748B] text-[#334155]'
                           }`}
                         >
-                          <span
-                            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[9.5px] font-mono-num font-bold mt-0.5 ${
-                              highlight
-                                ? 'border-emerald-700 bg-emerald-700 text-white'
-                                : 'border-slate-400 text-slate-700'
-                            }`}
-                          >
-                            {displayLbl}
-                          </span>
-                          <div className="flex-1 min-w-0">
-                            <BilingualPrintText
-                              language={printLang}
-                              en={opt.textEn}
-                              ar={opt.textAr}
-                              className="text-[11px]"
-                            />
-                          </div>
-                          {highlight && (
-                            <span className="text-[10px] font-bold text-emerald-800 shrink-0">
-                              ✓
-                            </span>
-                          )}
+                          {displayLbl}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <BilingualPrintText
+                            language={printLang}
+                            en={opt.textEn}
+                            ar={opt.textAr}
+                            className="text-[11px]"
+                          />
                         </div>
-                      );
-                    })}
-                  </div>
-
-                  {pdfMode === 'with-answers' && (
-                    <div className="pl-7 pt-1 space-y-1">
-                      <div className="text-[10.5px] font-bold text-emerald-800">
-                        ✓ {printLang === 'ar' ? `الإجابة الصحيحة: ${rightVisualLbl}` : `Correct Answer: ${rightVisualLbl}`}
+                        {highlight && (
+                          <span className="text-[10px] font-bold text-[#047857] shrink-0">
+                            ✓
+                          </span>
+                        )}
                       </div>
-                      <BilingualPrintText
-                        language={printLang}
-                        en={question.explanationEn}
-                        ar={question.explanationAr}
-                        className="text-[10.5px] text-slate-600"
-                      />
-                      {question.memoryHookAr && printLang !== 'en' && (
-                        <p
-                          dir="rtl"
-                          lang="ar"
-                          className="font-arabic text-right text-[10.5px] text-slate-700 bg-slate-50 border-r-2 border-slate-400 pr-2 py-0.5"
-                        >
-                          <strong>تذكرة سريعة:</strong> {question.memoryHookAr}
-                        </p>
-                      )}
+                    );
+                  })}
+                </div>
+
+                {pdfMode === 'with-answers' && (
+                  <div className="pl-7 pt-1.5 mt-1.5 border-t border-dashed border-[#E2E8F0] space-y-1">
+                    <div className="text-[10.5px] font-bold text-[#047857]">
+                      ✓{' '}
+                      {printLang === 'ar'
+                        ? `الإجابة الصحيحة: ${rightVisualLbl}`
+                        : `Correct Answer: ${rightVisualLbl}`}
                     </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        </section>
+                    <BilingualPrintText
+                      language={printLang}
+                      en={question.explanationEn}
+                      ar={question.explanationAr}
+                      className="text-[10.5px] text-[#475569]"
+                    />
+                    {question.memoryHookAr && printLang !== 'en' && (
+                      <p
+                        dir="rtl"
+                        lang="ar"
+                        className="font-arabic text-right text-[10.5px] text-[#334155] bg-[#F8FAFC] border-r-2 border-[#64748B] pr-2 py-0.5"
+                      >
+                        <strong>تذكرة سريعة:</strong> {question.memoryHookAr}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </>
       )}
 
       {/* Section: True / False */}
       {tfItems.length > 0 && (
-        <section className="mb-5">
-          <div className="flex items-center justify-between border-b border-slate-300 bg-slate-100 px-2.5 py-1.5 mb-2.5 font-bold text-[11.5px] text-slate-900">
+        <>
+          <div
+            data-pdf-block
+            data-pdf-keep-with-next="true"
+            className="flex items-center justify-between border border-[#CBD5E1] bg-[#F1F5F9] rounded px-3 py-1.5 mb-2.5 mt-1 font-bold text-[11.5px] text-[#0F172A]"
+          >
             <span>
               Part {mcqItems.length > 0 ? 2 : 1}: True / False ({tfItems.length})
             </span>
@@ -479,81 +625,84 @@ export function PrintPdfModal({
             )}
           </div>
 
-          <div className="space-y-2.5">
-            {tfItems.map(({ num, question }) => (
-              <article
-                key={question.id}
-                className="break-inside-avoid border border-slate-200 rounded-lg p-2.5 space-y-1.5"
-              >
-                <div className="flex items-start gap-2">
-                  <span className="font-mono-num font-extrabold text-[11px] bg-slate-900 text-white rounded px-1.5 py-0.5 shrink-0 mt-0.5">
-                    {pad2(num)}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <BilingualPrintText
-                      language={printLang}
-                      en={question.questionEn}
-                      ar={question.questionAr}
-                      className="font-bold text-slate-900 text-[12px]"
-                    />
-                  </div>
-                  {pdfMode === 'exam-blank' ? (
-                    <div className="flex items-center gap-2 shrink-0 font-mono-num text-[10.5px] font-bold text-slate-700 pt-0.5">
-                      <span className="inline-flex items-center gap-1">
-                        <span className="h-3.5 w-3.5 rounded-full border border-slate-500 inline-block" /> T
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="h-3.5 w-3.5 rounded-full border border-slate-500 inline-block" /> F
-                      </span>
-                    </div>
-                  ) : (
-                    <span
-                      className={`shrink-0 rounded px-2 py-0.5 text-[10.5px] font-extrabold border ${
-                        question.answer
-                          ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
-                          : 'border-rose-700 bg-rose-50 text-rose-900'
-                      }`}
-                    >
-                      {question.answer
-                        ? printLang === 'ar'
-                          ? 'صح ✓'
-                          : 'TRUE ✓'
-                        : printLang === 'ar'
-                          ? 'خطأ ✗'
-                          : 'FALSE ✗'}
+          {tfItems.map(({ num, question }) => (
+            <article
+              key={question.id}
+              data-pdf-block
+              className="break-inside-avoid border border-[#CBD5E1] rounded-lg p-2.5 mb-2 bg-white"
+            >
+              <div className="flex items-start gap-2">
+                <span className="font-mono-num font-extrabold text-[10.5px] bg-[#0F172A] text-white rounded px-1.5 py-0.5 shrink-0 mt-0.5">
+                  {pad2(num)}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <BilingualPrintText
+                    language={printLang}
+                    en={question.questionEn}
+                    ar={question.questionAr}
+                    className="font-bold text-[#0F172A] text-[12px]"
+                  />
+                </div>
+                {pdfMode === 'exam-blank' ? (
+                  <div className="flex items-center gap-2.5 shrink-0 font-mono-num text-[10.5px] font-bold text-[#334155] pt-0.5">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-3.5 w-3.5 rounded-full border border-[#475569] inline-block" /> T
                     </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-3.5 w-3.5 rounded-full border border-[#475569] inline-block" /> F
+                    </span>
+                  </div>
+                ) : (
+                  <span
+                    className={`shrink-0 rounded px-2 py-0.5 text-[10.5px] font-extrabold border ${
+                      question.answer
+                        ? 'border-[#047857] bg-[#ECFDF5] text-[#064E3B]'
+                        : 'border-[#BE123C] bg-[#FFF1F2] text-[#881337]'
+                    }`}
+                  >
+                    {question.answer
+                      ? printLang === 'ar'
+                        ? 'صح ✓'
+                        : 'TRUE ✓'
+                      : printLang === 'ar'
+                        ? 'خطأ ✗'
+                        : 'FALSE ✗'}
+                  </span>
+                )}
+              </div>
+
+              {pdfMode === 'with-answers' && (
+                <div className="pl-7 mt-1.5 pt-1 border-t border-dashed border-[#E2E8F0] space-y-1">
+                  <BilingualPrintText
+                    language={printLang}
+                    en={question.explanationEn}
+                    ar={question.explanationAr}
+                    className="text-[10.5px] text-[#475569]"
+                  />
+                  {question.memoryHookAr && printLang !== 'en' && (
+                    <p
+                      dir="rtl"
+                      lang="ar"
+                      className="font-arabic text-right text-[10.5px] text-[#334155] bg-[#F8FAFC] border-r-2 border-[#64748B] pr-2 py-0.5"
+                    >
+                      <strong>تذكرة سريعة:</strong> {question.memoryHookAr}
+                    </p>
                   )}
                 </div>
-
-                {pdfMode === 'with-answers' && (
-                  <div className="pl-7 space-y-1">
-                    <BilingualPrintText
-                      language={printLang}
-                      en={question.explanationEn}
-                      ar={question.explanationAr}
-                      className="text-[10.5px] text-slate-600"
-                    />
-                    {question.memoryHookAr && printLang !== 'en' && (
-                      <p
-                        dir="rtl"
-                        lang="ar"
-                        className="font-arabic text-right text-[10.5px] text-slate-700 bg-slate-50 border-r-2 border-slate-400 pr-2 py-0.5"
-                      >
-                        <strong>تذكرة سريعة:</strong> {question.memoryHookAr}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
-        </section>
+              )}
+            </article>
+          ))}
+        </>
       )}
 
       {/* Section: Short Answer */}
       {shortItems.length > 0 && (
-        <section className="mb-5">
-          <div className="flex items-center justify-between border-b border-slate-300 bg-slate-100 px-2.5 py-1.5 mb-2.5 font-bold text-[11.5px] text-slate-900">
+        <>
+          <div
+            data-pdf-block
+            data-pdf-keep-with-next="true"
+            className="flex items-center justify-between border border-[#CBD5E1] bg-[#F1F5F9] rounded px-3 py-1.5 mb-2.5 mt-1 font-bold text-[11.5px] text-[#0F172A]"
+          >
             <span>
               Part {(mcqItems.length > 0 ? 1 : 0) + (tfItems.length > 0 ? 1 : 0) + 1}: Short Answer ({shortItems.length})
             </span>
@@ -564,100 +713,106 @@ export function PrintPdfModal({
             )}
           </div>
 
-          <div className="space-y-3">
-            {shortItems.map(({ num, question }) => (
-              <article
-                key={question.id}
-                className="break-inside-avoid border border-slate-200 rounded-lg p-3 space-y-2"
-              >
-                <div className="flex items-start gap-2">
-                  <span className="font-mono-num font-extrabold text-[11px] bg-slate-900 text-white rounded px-1.5 py-0.5 shrink-0 mt-0.5">
-                    {pad2(num)}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <BilingualPrintText
-                      language={printLang}
-                      en={question.questionEn}
-                      ar={question.questionAr}
-                      className="font-bold text-slate-900 text-[12px]"
-                    />
-                  </div>
-                  <span className="font-mono-num text-[9.5px] text-slate-400 shrink-0">
-                    {question.id}
-                  </span>
+          {shortItems.map(({ num, question }) => (
+            <article
+              key={question.id}
+              data-pdf-block
+              className="break-inside-avoid border border-[#CBD5E1] rounded-lg p-3 mb-2.5 bg-white"
+            >
+              <div className="flex items-start gap-2 mb-2">
+                <span className="font-mono-num font-extrabold text-[10.5px] bg-[#0F172A] text-white rounded px-1.5 py-0.5 shrink-0 mt-0.5">
+                  {pad2(num)}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <BilingualPrintText
+                    language={printLang}
+                    en={question.questionEn}
+                    ar={question.questionAr}
+                    className="font-bold text-[#0F172A] text-[12px]"
+                  />
                 </div>
+                <span className="font-mono-num text-[9.5px] text-[#94A3B8] shrink-0">
+                  {question.id}
+                </span>
+              </div>
 
-                {pdfMode === 'exam-blank' ? (
-                  <div className="pl-7 space-y-5 pt-2">
-                    <div className="border-b border-dotted border-slate-400" />
-                    <div className="border-b border-dotted border-slate-400" />
-                    <div className="border-b border-dotted border-slate-400" />
-                    <div className="border-b border-dotted border-slate-400" />
+              {pdfMode === 'exam-blank' ? (
+                <div className="pl-7 space-y-5 pt-2 pb-1">
+                  <div className="border-b border-dotted border-[#94A3B8]" />
+                  <div className="border-b border-dotted border-[#94A3B8]" />
+                  <div className="border-b border-dotted border-[#94A3B8]" />
+                  <div className="border-b border-dotted border-[#94A3B8]" />
+                </div>
+              ) : (
+                <div className="ml-7 rounded border-l-4 border-[#047857] bg-[#ECFDF5] p-2.5 space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#064E3B]">
+                    {printLang === 'ar' ? 'الإجابة النموذجية' : 'Model Answer'}
                   </div>
-                ) : (
-                  <div className="ml-7 rounded border-l-4 border-emerald-700 bg-emerald-50/70 p-2.5 space-y-1">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">
-                      {printLang === 'ar' ? 'الإجابة النموذجية' : 'Model Answer'}
-                    </div>
-                    <BilingualPrintText
-                      language={printLang}
-                      en={question.modelAnswerEn}
-                      ar={question.modelAnswerAr}
-                      preserveLines
-                      className="text-[11px] text-slate-900"
-                    />
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
-        </section>
+                  <BilingualPrintText
+                    language={printLang}
+                    en={question.modelAnswerEn}
+                    ar={question.modelAnswerAr}
+                    preserveLines
+                    className="text-[11px] text-[#0F172A]"
+                  />
+                </div>
+              )}
+            </article>
+          ))}
+        </>
       )}
 
       {/* Optional Printable Blank OMR Bubble Sheet Page */}
       {pdfMode === 'exam-blank' && includeBubbleSheet && objectiveCount > 0 && (
-        <section className="break-before-page pt-2 space-y-4">
-          <div className="border-b-2 border-slate-900 pb-2 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900">
-                OMR Bubble Sheet · Answer Sheet
-              </h2>
-              <p className="text-[10.5px] text-slate-600">{heading.en}</p>
-            </div>
-            {printLang !== 'en' && (
-              <div dir="rtl" lang="ar" className="font-arabic text-right">
-                <div className="text-base font-extrabold text-slate-900">ورقة الإجابة (بابل شيت)</div>
-                <div className="text-[10.5px] text-slate-600">ظلّل الدائرة الصحيحة بالكامل</div>
+        <>
+          <div
+            data-pdf-block
+            data-pdf-page-break="before"
+            className="break-before-page border-b-2 border-[#0F172A] pb-2 mb-3"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-[16px] font-extrabold text-[#0F172A]">
+                  OMR Bubble Sheet · Answer Sheet
+                </h2>
+                <p className="text-[10.5px] text-[#475569]">{heading.en}</p>
               </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 text-[11px] font-semibold text-slate-700 pb-2 border-b border-dashed border-slate-400">
-            <div>
-              Name / الاسم: <span className="inline-block w-48 border-b border-slate-400" />
+              {printLang !== 'en' && (
+                <div dir="rtl" lang="ar" className="font-arabic text-right">
+                  <div className="text-[15px] font-extrabold text-[#0F172A]">
+                    ورقة الإجابة (بابل شيت)
+                  </div>
+                  <div className="text-[10px] text-[#475569]">ظلّل الدائرة الصحيحة بالكامل</div>
+                </div>
+              )}
             </div>
-            <div>
-              ID / الرقم: <span className="inline-block w-40 border-b border-slate-400" />
+            <div className="grid grid-cols-2 gap-4 text-[11px] font-semibold text-[#334155] pt-2.5 mt-2 border-t border-dashed border-[#94A3B8]">
+              <div>
+                Name / الاسم: <span className="inline-block w-44 border-b border-[#64748B]" />
+              </div>
+              <div>
+                ID / الرقم: <span className="inline-block w-36 border-b border-[#64748B]" />
+              </div>
             </div>
           </div>
 
           {mcqItems.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-800 bg-slate-100 px-2 py-1 border-b border-slate-300">
+            <div data-pdf-block className="mb-4">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#0F172A] bg-[#F1F5F9] px-2.5 py-1 border border-[#CBD5E1] mb-2">
                 Multiple Choice (MCQ) · {mcqItems.length}
               </div>
               <div className="grid grid-cols-2 gap-x-6 gap-y-1.5">
                 {mcqItems.map(({ num, question }) => (
                   <div
                     key={question.id}
-                    className="flex items-center justify-between border-b border-slate-200 py-1 px-1"
+                    className="flex items-center justify-between border-b border-[#E2E8F0] py-1 px-1"
                   >
                     <span className="font-mono-num font-bold text-[11px] w-7">{pad2(num)}</span>
                     <div className="flex items-center gap-3">
                       {MCQ_LABELS.map((lbl) => (
                         <span
                           key={lbl}
-                          className="h-5 w-5 rounded-full border-[1.5px] border-slate-800 font-mono-num text-[9.5px] font-bold flex items-center justify-center"
+                          className="h-5 w-5 rounded-full border-[1.5px] border-[#0F172A] font-mono-num text-[9.5px] font-bold flex items-center justify-center"
                         >
                           {lbl}
                         </span>
@@ -670,22 +825,22 @@ export function PrintPdfModal({
           )}
 
           {tfItems.length > 0 && (
-            <div className="space-y-2 pt-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-800 bg-slate-100 px-2 py-1 border-b border-slate-300">
+            <div data-pdf-block className="mb-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#0F172A] bg-[#F1F5F9] px-2.5 py-1 border border-[#CBD5E1] mb-2">
                 True / False · {tfItems.length}
               </div>
               <div className="grid grid-cols-3 gap-x-5 gap-y-1.5">
                 {tfItems.map(({ num, question }) => (
                   <div
                     key={question.id}
-                    className="flex items-center justify-between border-b border-slate-200 py-1 px-1"
+                    className="flex items-center justify-between border-b border-[#E2E8F0] py-1 px-1"
                   >
                     <span className="font-mono-num font-bold text-[11px] w-7">{pad2(num)}</span>
                     <div className="flex items-center gap-3">
-                      <span className="h-5 w-5 rounded-full border-[1.5px] border-slate-800 font-mono-num text-[9.5px] font-bold flex items-center justify-center">
+                      <span className="h-5 w-5 rounded-full border-[1.5px] border-[#0F172A] font-mono-num text-[9.5px] font-bold flex items-center justify-center">
                         T
                       </span>
-                      <span className="h-5 w-5 rounded-full border-[1.5px] border-slate-800 font-mono-num text-[9.5px] font-bold flex items-center justify-center">
+                      <span className="h-5 w-5 rounded-full border-[1.5px] border-[#0F172A] font-mono-num text-[9.5px] font-bold flex items-center justify-center">
                         F
                       </span>
                     </div>
@@ -694,28 +849,32 @@ export function PrintPdfModal({
               </div>
             </div>
           )}
-        </section>
+        </>
       )}
 
       {/* Optional Answer Key Page at End of Blank Exam */}
       {pdfMode === 'exam-blank' && includeAnswerKey && numberedItems.length > 0 && (
-        <section className="break-before-page pt-2 space-y-4">
-          <div className="border-b-2 border-slate-900 pb-2 flex items-center justify-between">
-            <h2 className="text-base font-extrabold text-slate-900">
+        <>
+          <div
+            data-pdf-block
+            data-pdf-page-break="before"
+            className="break-before-page border-b-2 border-[#0F172A] pb-2 mb-3 flex items-center justify-between"
+          >
+            <h2 className="text-[16px] font-extrabold text-[#0F172A]">
               Answer Key · نموذج الإجابة
             </h2>
-            <span className="text-[10.5px] text-slate-600">{heading.en}</span>
+            <span className="text-[10.5px] text-[#475569]">{heading.en}</span>
           </div>
 
           {objectiveCount > 0 && (
-            <div className="grid grid-cols-5 gap-2">
+            <div data-pdf-block className="grid grid-cols-5 gap-2 mb-4">
               {[...mcqItems, ...tfItems].map(({ num, question }) => (
                 <div
                   key={question.id}
-                  className="border border-slate-300 rounded px-2 py-1 flex items-center justify-between font-mono-num text-[11px]"
+                  className="border border-[#CBD5E1] rounded px-2 py-1 flex items-center justify-between font-mono-num text-[11px]"
                 >
-                  <span className="font-bold text-slate-600">{pad2(num)}</span>
-                  <span className="font-extrabold text-emerald-800">
+                  <span className="font-bold text-[#475569]">{pad2(num)}</span>
+                  <span className="font-extrabold text-[#047857]">
                     {question.type === 'mcq'
                       ? getVisualCorrectLetter(question)
                       : question.answer
@@ -728,13 +887,21 @@ export function PrintPdfModal({
           )}
 
           {shortItems.length > 0 && (
-            <div className="space-y-2.5 pt-2">
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-800 bg-slate-100 px-2 py-1 border-b border-slate-300">
+            <>
+              <div
+                data-pdf-block
+                data-pdf-keep-with-next="true"
+                className="text-[11px] font-bold uppercase tracking-wider text-[#0F172A] bg-[#F1F5F9] px-2.5 py-1 border border-[#CBD5E1] mb-2"
+              >
                 Short Answer Key · إجابات الأسئلة المقالية
-              </h3>
+              </div>
               {shortItems.map(({ num, question }) => (
-                <div key={question.id} className="break-inside-avoid border border-slate-200 rounded p-2 space-y-1">
-                  <div className="font-mono-num text-[11px] font-extrabold text-slate-900">
+                <div
+                  key={question.id}
+                  data-pdf-block
+                  className="break-inside-avoid border border-[#CBD5E1] rounded p-2 mb-2 space-y-1 bg-white"
+                >
+                  <div className="font-mono-num text-[11px] font-extrabold text-[#0F172A]">
                     {pad2(num)}. {question.questionEn}
                   </div>
                   <BilingualPrintText
@@ -742,20 +909,14 @@ export function PrintPdfModal({
                     en={question.modelAnswerEn}
                     ar={question.modelAnswerAr}
                     preserveLines
-                    className="text-[10.5px] text-slate-700"
+                    className="text-[10.5px] text-[#334155]"
                   />
                 </div>
               ))}
-            </div>
+            </>
           )}
-        </section>
+        </>
       )}
-
-      {/* Printable Footer */}
-      <footer className="mt-6 pt-2 border-t border-slate-300 flex items-center justify-between text-[9.5px] text-slate-500">
-        <span>CST304 · Secured Network Final Bank</span>
-        <span>Made by Mohamed Emad</span>
-      </footer>
     </div>
   );
 
@@ -769,7 +930,9 @@ export function PrintPdfModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 no-print"
-          onClick={onClose}
+          onClick={() => {
+            if (!isExporting) onClose();
+          }}
           role="dialog"
           aria-modal="true"
           aria-labelledby="print-pdf-title"
@@ -794,7 +957,7 @@ export function PrintPdfModal({
                 >
                   <FileDown className="h-5 w-5 text-brand shrink-0" />
                   <span>
-                    {language !== 'en' ? 'طباعة الأسئلة PDF' : 'Print Questions as PDF'}
+                    {language !== 'en' ? 'تحميل وطباعة PDF' : 'Download Questions PDF'}
                   </span>
                 </h2>
                 <p
@@ -804,15 +967,16 @@ export function PrintPdfModal({
                   }`}
                 >
                   {language !== 'en'
-                    ? 'اختار الجزء المطلوب ونوع الملف، واضغط طباعة لحفظه كـ PDF جاهز.'
-                    : 'Choose the section and layout, then save as a clean A4 PDF.'}
+                    ? 'اختار الجزء المطلوب وحمّل ملف PDF جاهز مباشرة على جهازك.'
+                    : 'Pick the section and download a clean A4 PDF directly to your device.'}
                 </p>
               </div>
               <button
                 type="button"
+                disabled={isExporting}
                 onClick={onClose}
                 aria-label="Close print dialog"
-                className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-40"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -827,7 +991,7 @@ export function PrintPdfModal({
                     language !== 'en' ? 'font-arabic' : ''
                   }`}
                 >
-                  {language !== 'en' ? '1. الجزء المراد طباعته' : '1. Section to Print'}
+                  {language !== 'en' ? '1. الجزء المطلوب' : '1. Section'}
                 </span>
                 <span className="font-mono-num text-xs font-bold text-brand">
                   {selectedQuestions.length} {language === 'ar' ? 'سؤال' : 'Q'}
@@ -1011,7 +1175,7 @@ export function PrintPdfModal({
                     language !== 'en' ? 'font-arabic' : ''
                   }`}
                 >
-                  {language !== 'en' ? '3. لغة الطباعة' : '3. Print Language'}
+                  {language !== 'en' ? '3. لغة الملف' : '3. Language'}
                 </span>
                 <div className="flex items-center gap-1 rounded-lg bg-[var(--bg-subtle)] p-1">
                   {(
@@ -1097,34 +1261,111 @@ export function PrintPdfModal({
               </div>
             </div>
 
-            {/* Print Tip + Action */}
+            {/* Feedback & Primary Direct PDF Download Action */}
             <div className="space-y-2.5 pt-2 border-t border-[var(--border-hairline)]">
-              <p
-                dir={language !== 'en' ? 'rtl' : 'ltr'}
-                className={`text-[11px] text-[var(--text-muted)] ${
-                  language !== 'en' ? 'font-arabic text-right' : ''
-                }`}
-              >
-                {language !== 'en'
-                  ? 'في نافذة الطباعة اختار Destination: Save as PDF لحفظ الملف مباشرة على جهازك.'
-                  : 'In the print dialog, set Destination to "Save as PDF" to download the file.'}
-              </p>
+              {exportError && (
+                <div
+                  dir={language !== 'en' ? 'rtl' : 'ltr'}
+                  className="rounded-xl border border-[#DC2626]/40 bg-[#FEF2F2] dark:bg-[#7F1D1D]/30 px-3 py-2 text-xs text-[#B91C1C] dark:text-[#FCA5A5] font-arabic"
+                >
+                  {language !== 'en'
+                    ? `حدث خطأ أثناء إنشاء الملف: ${exportError}`
+                    : `Could not create PDF: ${exportError}`}
+                </div>
+              )}
+
+              {generatedPdf && !isExporting && (
+                <div className="rounded-2xl border border-[#059669]/40 bg-[#ECFDF5] dark:bg-[#064E3B]/35 p-3 space-y-2.5">
+                  <div
+                    dir={language !== 'en' ? 'rtl' : 'ltr'}
+                    className={`text-xs font-bold text-[#047857] dark:text-[#6EE7B7] ${
+                      language !== 'en' ? 'font-arabic text-right' : ''
+                    }`}
+                  >
+                    {language !== 'en'
+                      ? `تم تجهيز ملف PDF بنجاح (${generatedPdf.pageCount} صفحات) ✓`
+                      : `PDF ready (${generatedPdf.pageCount} pages) ✓`}
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <a
+                      href={generatedPdf.blobUrl}
+                      download={generatedPdf.filename}
+                      rel="noopener"
+                      className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white px-4 py-2.5 text-xs font-bold transition-colors"
+                    >
+                      <Download className="h-4 w-4 shrink-0" />
+                      <span className={language !== 'en' ? 'font-arabic' : ''}>
+                        {language !== 'en'
+                          ? `حفظ الملف (${generatedPdf.filename})`
+                          : `Save PDF (${generatedPdf.filename})`}
+                      </span>
+                    </a>
+                    {canShareGeneratedFile && (
+                      <button
+                        type="button"
+                        onClick={handleSharePdf}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#047857]/40 bg-white/80 dark:bg-[#064E3B]/60 text-[#064E3B] dark:text-[#A7F3D0] px-4 py-2.5 text-xs font-bold cursor-pointer hover:bg-white transition-colors"
+                      >
+                        <Share2 className="h-4 w-4 shrink-0" />
+                        <span className={language !== 'en' ? 'font-arabic' : ''}>
+                          {language !== 'en' ? 'مشاركة / حفظ' : 'Share'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"
-                disabled={selectedQuestions.length === 0}
-                onClick={handlePrint}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-2xl btn-brand px-5 py-3 text-sm font-bold cursor-pointer disabled:opacity-45"
+                disabled={selectedQuestions.length === 0 || isExporting}
+                onClick={handleDownloadPdf}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-2xl btn-brand px-5 py-3 text-sm font-bold cursor-pointer disabled:opacity-55"
               >
-                <Printer className="h-4.5 w-4.5" />
+                {isExporting ? (
+                  <>
+                    <Loader2 className="h-4.5 w-4.5 animate-spin" />
+                    <span className={language !== 'en' ? 'font-arabic' : ''}>
+                      {progress
+                        ? language !== 'en'
+                          ? `جاري تجهيز صفحة ${progress.current} من ${progress.total}...`
+                          : `Generating page ${progress.current} of ${progress.total}...`
+                        : language !== 'en'
+                          ? 'جاري تجهيز ملف PDF...'
+                          : 'Generating PDF...'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-4.5 w-4.5" />
+                    <span className={language !== 'en' ? 'font-arabic' : ''}>
+                      {selectedQuestions.length === 0
+                        ? language !== 'en'
+                          ? 'لا توجد أسئلة مطابقة'
+                          : 'No Matching Questions'
+                        : generatedPdf
+                          ? language !== 'en'
+                            ? `إعادة تجهيز PDF (${selectedQuestions.length} سؤال)`
+                            : `Regenerate PDF (${selectedQuestions.length} Questions)`
+                          : language !== 'en'
+                            ? `تحميل ملف PDF (${selectedQuestions.length} سؤال)`
+                            : `Download PDF (${selectedQuestions.length} Questions)`}
+                    </span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedQuestions.length === 0 || isExporting}
+                onClick={handleNativePrint}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 hover:bg-[var(--bg-subtle)] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] cursor-pointer disabled:opacity-40"
+              >
+                <Printer className="h-3.5 w-3.5" />
                 <span className={language !== 'en' ? 'font-arabic' : ''}>
-                  {selectedQuestions.length === 0
-                    ? language !== 'en'
-                      ? 'لا توجد أسئلة مطابقة'
-                      : 'No Matching Questions'
-                    : language !== 'en'
-                      ? `طباعة / حفظ كـ PDF (${selectedQuestions.length} سؤال)`
-                      : `Print / Save as PDF (${selectedQuestions.length} Questions)`}
+                  {language !== 'en'
+                    ? 'طباعة مباشرة عبر المتصفح (بديل)'
+                    : 'Print directly via browser'}
                 </span>
               </button>
             </div>
