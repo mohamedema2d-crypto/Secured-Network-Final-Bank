@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   FileCheck2,
+  FileDown,
   Grid2x2,
   Layers,
   List,
@@ -36,6 +37,7 @@ import { filterQuestions } from '../utils/examLogic';
 import { playFlipSound } from '../utils/sound';
 import { BilingualText } from './BilingualText';
 import { DiagramRenderer } from './DiagramRenderer';
+import { PrintPdfModal, type PrintSectionPreset } from './PrintPdfModal';
 import studyCiaVaultImg from '../assets/images/study_cia_vault_1798579084318.jpg';
 
 interface StudyViewProps {
@@ -90,6 +92,16 @@ export function StudyView({
   const [viewMode, setViewMode] = useState<'list' | 'flashcards'>('list');
   const [deckIndex, setDeckIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printPreset, setPrintPreset] = useState<PrintSectionPreset>({
+    chapterId: 'all',
+    typeFilter: 'all',
+  });
+
+  const openPrint = (preset: PrintSectionPreset) => {
+    setPrintPreset(preset);
+    setPrintOpen(true);
+  };
 
   useEffect(() => {
     if (!initialQuestionId) return;
@@ -679,6 +691,24 @@ export function StudyView({
               <AlertTriangle className="h-3.5 w-3.5" />
               Source Notes
             </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                openPrint({
+                  chapterId,
+                  typeFilter,
+                  diagramsOnly,
+                  bookmarkedOnly,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-primary)]/40 bg-brand-soft px-3 py-1.5 text-xs font-bold text-brand hover:bg-[var(--accent-primary)]/18 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              <span className={language !== 'en' ? 'font-arabic' : ''}>
+                {language !== 'en' ? 'طباعة PDF' : 'Print PDF'}
+              </span>
+            </button>
           </div>
 
           {viewMode === 'list' && (
@@ -912,8 +942,8 @@ export function StudyView({
                     </div>
                   </div>
 
-                  {/* Two primary actions: Study Chapter & Test Chapter */}
-                  <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-[var(--border-hairline)]">
+                  {/* Primary actions: Study Chapter, Test Chapter, & PDF */}
+                  <div className="grid grid-cols-[1fr_1fr_auto] gap-2 pt-3 border-t border-[var(--border-hairline)]">
                     <button
                       type="button"
                       onClick={() => openChapter(chapter.id)}
@@ -934,6 +964,22 @@ export function StudyView({
                       <span className={language !== 'en' ? 'font-arabic' : ''}>
                         {language !== 'en' ? 'اختبر نفسك' : 'Test Ch'}
                       </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openPrint({
+                          chapterId: chapter.id,
+                          typeFilter: 'all',
+                        })
+                      }
+                      title={language !== 'en' ? `طباعة شابتر ${chapter.number} PDF` : `Print Chapter ${chapter.number} PDF`}
+                      aria-label={`Print Chapter ${chapter.number} as PDF`}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent-primary)]/60 hover:text-brand px-3 py-2 text-xs font-bold text-[var(--text-secondary)] transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <FileDown className="h-4 w-4 shrink-0" />
+                      <span className="font-mono-num">PDF</span>
                     </button>
                   </div>
                 </article>
@@ -987,37 +1033,56 @@ export function StudyView({
                     />
                   </div>
 
-                  {onStartChapterTest && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() =>
-                        onStartChapterTest(
-                          activeChapterMeta.chapter.id,
-                          typeFilter
-                        )
+                        openPrint({
+                          chapterId: activeChapterMeta.chapter.id,
+                          typeFilter,
+                          diagramsOnly,
+                        })
                       }
-                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl btn-brand px-5 py-2.5 text-xs sm:text-sm font-bold shrink-0 cursor-pointer whitespace-nowrap"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[var(--accent-primary)]/40 bg-brand-soft hover:bg-[var(--accent-primary)]/18 px-4 py-2.5 text-xs sm:text-sm font-bold text-brand transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <Play className="h-4 w-4 shrink-0" />
+                      <FileDown className="h-4 w-4 shrink-0" />
                       <span className={language !== 'en' ? 'font-arabic' : ''}>
-                        {typeFilter === 'all'
-                          ? language !== 'en'
-                            ? `اختبر نفسك في شابتر ${activeChapterMeta.chapter.number}`
-                            : `Test Ch ${activeChapterMeta.chapter.number} (${activeChapterMeta.total})`
-                          : typeFilter === 'tf'
-                            ? language !== 'en'
-                              ? `اختبر صح/غلط (${activeChapterMeta.tf})`
-                              : `Test T/F (${activeChapterMeta.tf})`
-                            : typeFilter === 'mcq'
-                              ? language !== 'en'
-                                ? `اختبر اختياري (${activeChapterMeta.mcq})`
-                                : `Test MCQ (${activeChapterMeta.mcq})`
-                              : language !== 'en'
-                                ? `اختبر مقالي (${activeChapterMeta.short})`
-                                : `Test Short (${activeChapterMeta.short})`}
+                        {language !== 'en' ? 'طباعة PDF' : 'Print PDF'}
                       </span>
                     </button>
-                  )}
+
+                    {onStartChapterTest && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onStartChapterTest(
+                            activeChapterMeta.chapter.id,
+                            typeFilter
+                          )
+                        }
+                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl btn-brand px-5 py-2.5 text-xs sm:text-sm font-bold shrink-0 cursor-pointer whitespace-nowrap"
+                      >
+                        <Play className="h-4 w-4 shrink-0" />
+                        <span className={language !== 'en' ? 'font-arabic' : ''}>
+                          {typeFilter === 'all'
+                            ? language !== 'en'
+                              ? `اختبر نفسك في شابتر ${activeChapterMeta.chapter.number}`
+                              : `Test Ch ${activeChapterMeta.chapter.number} (${activeChapterMeta.total})`
+                            : typeFilter === 'tf'
+                              ? language !== 'en'
+                                ? `اختبر صح/غلط (${activeChapterMeta.tf})`
+                                : `Test T/F (${activeChapterMeta.tf})`
+                              : typeFilter === 'mcq'
+                                ? language !== 'en'
+                                  ? `اختبر اختياري (${activeChapterMeta.mcq})`
+                                  : `Test MCQ (${activeChapterMeta.mcq})`
+                                : language !== 'en'
+                                  ? `اختبر مقالي (${activeChapterMeta.short})`
+                                  : `Test Short (${activeChapterMeta.short})`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Progress bar */}
@@ -1878,6 +1943,14 @@ export function StudyView({
           </motion.div>
         )}
       </AnimatePresence>
+
+      <PrintPdfModal
+        open={printOpen}
+        onClose={() => setPrintOpen(false)}
+        language={language}
+        bookmarkedIds={bookmarkedIds}
+        preset={printPreset}
+      />
     </div>
   );
 }

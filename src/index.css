@@ -564,20 +564,52 @@ body {
   background: rgba(92, 112, 134, 0.5);
 }
 
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
 @media print {
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  body.has-print-sheet > #root {
+    display: none !important;
+  }
+  body.has-print-sheet > #print-sheet {
+    display: block !important;
+    width: 100% !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+  }
   header,
   nav,
   footer,
   .no-print {
     display: none !important;
   }
-  body {
-    background: #FFFFFF !important;
-    color: #0A1628 !important;
+  #print-sheet header,
+  #print-sheet footer {
+    display: block !important;
+  }
+  #print-sheet footer {
+    display: flex !important;
   }
   .clean-card {
     box-shadow: none !important;
     border: 1px solid #CBD5E1 !important;
     break-inside: avoid;
+  }
+  .break-inside-avoid {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .break-before-page {
+    break-before: page !important;
+    page-break-before: always !important;
   }
 }

@@ -11,6 +11,7 @@ import {
   CircleDot,
   Clock,
   EyeOff,
+  FileDown,
   FileText,
   Flame,
   Grid2x2,
@@ -49,6 +50,7 @@ import { loadQuizPrefs, saveQuizPrefs } from '../utils/storage';
 import { BilingualText } from './BilingualText';
 import { BubbleSheet, getObjectiveQuestionCount } from './BubbleSheet';
 import { DiagramRenderer } from './DiagramRenderer';
+import { PrintPdfModal } from './PrintPdfModal';
 import testThreatScannerImg from '../assets/images/test_threat_scanner_1798579085714.jpg';
 
 function buildOptionOrderMaps(
@@ -258,6 +260,7 @@ export function SelfTestView({
   const [feedbackAnim, setFeedbackAnim] = useState<'pulse' | 'shake' | null>(null);
   const [streak, setStreak] = useState<number>(0);
   const [showMobileBubble, setShowMobileBubble] = useState<boolean>(false);
+  const [printOpen, setPrintOpen] = useState<boolean>(false);
 
   const finishedRef = useRef(false);
   const isDeferred = sessionFeedbackMode === 'deferred';
@@ -1066,6 +1069,16 @@ export function SelfTestView({
             )}
             <button
               type="button"
+              onClick={() => setPrintOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/40 bg-brand-soft hover:bg-[var(--accent-primary)]/18 px-4 py-3 text-sm font-semibold text-brand transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileDown className="h-4 w-4" />
+              <span className={language !== 'en' ? 'font-arabic' : ''}>
+                {language !== 'en' ? 'طباعة PDF' : 'Print PDF'}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={startTest}
               disabled={targetStartCount === 0}
               className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl btn-brand px-6 py-3.5 text-sm font-semibold cursor-pointer disabled:opacity-50"
@@ -1083,6 +1096,22 @@ export function SelfTestView({
             </button>
           </div>
         </section>
+
+        <PrintPdfModal
+          open={printOpen}
+          onClose={() => setPrintOpen(false)}
+          language={language}
+          bookmarkedIds={bookmarkedIds}
+          mistakeIds={mistakeIds}
+          preset={{
+            chapterId: selectedChapter,
+            typeFilter:
+              focus === 'tf' || focus === 'mcq' || focus === 'short' ? focus : 'all',
+            diagramsOnly: focus === 'diagrams',
+            bookmarkedOnly: focus === 'bookmarks',
+            mistakesOnly: focus === 'mistakes',
+          }}
+        />
       </div>
     );
   }
