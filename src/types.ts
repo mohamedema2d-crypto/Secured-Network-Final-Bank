@@ -19,7 +19,7 @@ export type DiagramId =
 
 export type LanguageMode = 'en' | 'bilingual' | 'ar';
 
-export type ThemeMode = 'dark' | 'light' | 'paper';
+export type ThemeMode = 'system' | 'dark' | 'light' | 'paper';
 
 export type AccentPalette = 'cobalt' | 'emerald' | 'indigo' | 'amber';
 

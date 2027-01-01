@@ -15,6 +15,24 @@
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('cst304_theme_v2');
+          var t = raw ? JSON.parse(raw) : 'system';
+          var isDark = t === 'dark' || (t !== 'light' && t !== 'paper' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.remove('dark', 'paper');
+          if (isDark) root.classList.add('dark');
+          else if (t === 'paper') root.classList.add('paper');
+          var accRaw = localStorage.getItem('cst304_accent_v1');
+          var acc = accRaw ? JSON.parse(accRaw) : 'cobalt';
+          if (acc === 'emerald' || acc === 'indigo' || acc === 'amber') {
+            root.setAttribute('data-accent', acc);
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="antialiased selection:bg-[#0E5A8A]/18 selection:text-[#0B1626] dark:selection:bg-[#22D3EE]/28 dark:selection:text-white">
     <div id="root"></div>

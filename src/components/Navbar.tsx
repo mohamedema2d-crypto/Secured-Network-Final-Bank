@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, BookMarked, Check, Globe, Moon, Palette, Search, Sun } from 'lucide-react';
+import { ArrowLeft, BookMarked, Check, Globe, Monitor, Moon, Palette, Search, Sun } from 'lucide-react';
 import type { AccentPalette, LanguageMode, ThemeMode, ViewRoute } from '../types';
 
 interface NavbarProps {
@@ -13,6 +13,7 @@ interface NavbarProps {
   onSelectLanguage: (lang: LanguageMode) => void;
   onToggleLanguage: () => void;
   theme: ThemeMode;
+  effectiveTheme: 'dark' | 'light' | 'paper';
   onSelectTheme: (theme: ThemeMode) => void;
   accent: AccentPalette;
   onSelectAccent: (accent: AccentPalette) => void;
@@ -21,6 +22,7 @@ interface NavbarProps {
 }
 
 const THEME_OPTIONS: { id: ThemeMode; labelEn: string; labelAr: string; icon: typeof Sun }[] = [
+  { id: 'system', labelEn: 'System', labelAr: 'الجهاز', icon: Monitor },
   { id: 'light', labelEn: 'Light', labelAr: 'فاتح', icon: Sun },
   { id: 'paper', labelEn: 'Paper', labelAr: 'قراءة', icon: BookMarked },
   { id: 'dark', labelEn: 'Dark', labelAr: 'داكن', icon: Moon },
@@ -79,6 +81,7 @@ export function Navbar({
   onSelectLanguage,
   onToggleLanguage,
   theme,
+  effectiveTheme,
   onSelectTheme,
   accent,
   onSelectAccent,
@@ -321,7 +324,7 @@ export function Navbar({
                   aria-hidden="true"
                   className="absolute bottom-1 right-1 h-2 w-2 rounded-full ring-1 ring-[var(--bg-surface)]"
                   style={{
-                    backgroundColor: theme === 'dark' ? activeAccentMeta.swatchDark : activeAccentMeta.swatch,
+                    backgroundColor: effectiveTheme === 'dark' ? activeAccentMeta.swatchDark : activeAccentMeta.swatch,
                   }}
                 />
               </button>
@@ -345,7 +348,7 @@ export function Navbar({
                       >
                         {isAr ? 'وضع المظهر' : 'Appearance'}
                       </p>
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-4 gap-1">
                         {THEME_OPTIONS.map((opt) => {
                           const Icon = opt.icon;
                           const active = theme === opt.id;
@@ -354,7 +357,7 @@ export function Navbar({
                               key={opt.id}
                               type="button"
                               onClick={() => onSelectTheme(opt.id)}
-                              className={`flex flex-col items-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                              className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-2 text-[10.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                                 active
                                   ? 'border-[var(--accent-primary)] bg-brand-soft text-brand'
                                   : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
@@ -381,7 +384,7 @@ export function Navbar({
                       <div dir={isAr ? 'rtl' : 'ltr'} className="grid grid-cols-2 gap-1.5">
                         {ACCENT_OPTIONS.map((opt) => {
                           const active = accent === opt.id;
-                          const color = theme === 'dark' ? opt.swatchDark : opt.swatch;
+                          const color = effectiveTheme === 'dark' ? opt.swatchDark : opt.swatch;
                           return (
                             <button
                               key={opt.id}
@@ -400,7 +403,7 @@ export function Navbar({
                               >
                                 {active && (
                                   <Check
-                                    className={`h-2.5 w-2.5 ${theme === 'dark' ? 'text-slate-950' : 'text-white'}`}
+                                    className={`h-2.5 w-2.5 ${effectiveTheme === 'dark' ? 'text-slate-950' : 'text-white'}`}
                                     strokeWidth={3}
                                   />
                                 )}

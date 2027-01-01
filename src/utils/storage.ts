@@ -34,11 +34,25 @@ function safeWrite<T>(key: string, value: T): void {
   }
 }
 
+export function getSystemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+export function resolveEffectiveTheme(
+  theme: ThemeMode,
+  systemDark = getSystemPrefersDark()
+): 'dark' | 'light' | 'paper' {
+  if (theme === 'system') return systemDark ? 'dark' : 'light';
+  return theme;
+}
+
 export function loadTheme(): ThemeMode {
-  const saved = safeRead<string>(KEYS.theme, 'light');
+  const saved = safeRead<string>(KEYS.theme, 'system');
   if (saved === 'dark') return 'dark';
   if (saved === 'paper') return 'paper';
-  return 'light';
+  if (saved === 'light') return 'light';
+  return 'system';
 }
 
 export function saveTheme(theme: ThemeMode): void {

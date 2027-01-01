@@ -37,7 +37,9 @@ import {
   loadNotes,
   loadSoundEnabled,
   loadStudiedIds,
+  getSystemPrefersDark,
   loadTheme,
+  resolveEffectiveTheme,
   saveAccent,
   saveActiveExam,
   saveBookmarks,
@@ -78,6 +80,8 @@ export default function App() {
   const scaleX = useSpring(scrollYProgress, { stiffness: 280, damping: 32, restDelta: 0.001 });
 
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
+  const [systemDark, setSystemDark] = useState<boolean>(() => getSystemPrefersDark());
+  const effectiveTheme = resolveEffectiveTheme(theme, systemDark);
   const [accent, setAccent] = useState<AccentPalette>(() => loadAccent());
   const [language, setLanguage] = useState<LanguageMode>(() => loadLanguage());
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
@@ -90,17 +94,31 @@ export default function App() {
   const [lastResult, setLastResult] = useState<SessionResult | null>(() => loadLastResult());
   const [history, setHistory] = useState<HistorySummary[]>(() => loadHistory());
 
-  // Sync theme classes (.dark / .paper) and accent palette on <html>
+  // Live-sync when the user changes their device's light/dark appearance
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    setSystemDark(mq.matches);
+    if (mq.addEventListener) {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
+
+  // Sync effective theme classes (.dark / .paper) and persist chosen mode (including 'system')
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('dark', 'paper');
-    if (theme === 'dark') {
+    if (effectiveTheme === 'dark') {
       root.classList.add('dark');
-    } else if (theme === 'paper') {
+    } else if (effectiveTheme === 'paper') {
       root.classList.add('paper');
     }
     saveTheme(theme);
-  }, [theme]);
+  }, [theme, effectiveTheme]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -176,7 +194,9 @@ export default function App() {
   };
 
   const handleCycleTheme = () => {
-    setTheme((prev) => (prev === 'light' ? 'paper' : prev === 'paper' ? 'dark' : 'light'));
+    setTheme((prev) =>
+      prev === 'system' ? 'light' : prev === 'light' ? 'paper' : prev === 'paper' ? 'dark' : 'system'
+    );
   };
 
   const handleSelectLanguage = (next: LanguageMode) => {
@@ -399,6 +419,9 @@ export default function App() {
           <WelcomeScreen
             language={language}
             onSelectLanguage={handleSelectLanguage}
+            theme={theme}
+            effectiveTheme={effectiveTheme}
+            onSelectTheme={handleSelectTheme}
             accent={accent}
             onSelectAccent={handleSelectAccent}
             onEnter={(targetView) => {
@@ -449,6 +472,7 @@ export default function App() {
           onSelectLanguage={handleSelectLanguage}
           onToggleLanguage={handleToggleLanguage}
           theme={theme}
+          effectiveTheme={effectiveTheme}
           onSelectTheme={handleSelectTheme}
           accent={accent}
           onSelectAccent={handleSelectAccent}
@@ -629,7 +653,7 @@ export default function App() {
           open={searchOpen}
           onClose={() => setSearchOpen(false)}
           language={language}
-          theme={theme}
+          theme={effectiveTheme}
           accent={accent}
           mistakeCount={mistakeIds.length}
           onNavigate={handleNavigate}

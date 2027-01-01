@@ -144,10 +144,9 @@ export function CommandPalette({
       {
         id: 'act-theme',
         group: 'actions',
-        title:
-          theme === 'dark'
-            ? isAr ? 'بدّل المظهر (فاتح / قراءة / داكن)' : 'Cycle Theme (Light / Paper / Dark)'
-            : isAr ? 'بدّل المظهر (فاتح / قراءة / داكن)' : 'Cycle Theme (Light / Paper / Dark)',
+        title: isAr
+          ? 'بدّل المظهر (الجهاز / فاتح / قراءة / داكن)'
+          : 'Cycle Theme (System / Light / Paper / Dark)',
         icon: theme === 'dark' ? Sun : Moon,
         onSelect: onToggleTheme,
       },
