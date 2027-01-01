@@ -7,6 +7,7 @@ import type {
 } from '../types';
 
 export type PdfExportMode = 'with-answers' | 'exam-blank';
+export type PdfAccentKey = 'cobalt' | 'emerald' | 'indigo' | 'amber';
 
 export interface PdfNumberedItem<T> {
   num: number;
@@ -18,6 +19,7 @@ export interface GenerateQuestionsPdfInput {
   titleAr: string;
   language: LanguageMode;
   mode: PdfExportMode;
+  accent?: PdfAccentKey;
   mcqItems: PdfNumberedItem<MCQQuestion>[];
   tfItems: PdfNumberedItem<TFQuestion>[];
   shortItems: PdfNumberedItem<ShortAnswerQuestion>[];
@@ -50,6 +52,76 @@ const FONT_EN = "'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif";
 const FONT_AR = "'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif";
 const FONT_MONO = "'JetBrains Mono', ui-monospace, monospace";
 const MCQ_LABELS: readonly ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
+
+interface PdfPalette {
+  key: PdfAccentKey;
+  primary: string;
+  primaryDark: string;
+  secondary: string;
+  soft: string;
+  softAlt: string;
+  border: string;
+  rgbPrimary: [number, number, number];
+  rgbSecondary: [number, number, number];
+}
+
+const PDF_PALETTES: Record<PdfAccentKey, PdfPalette> = {
+  cobalt: {
+    key: 'cobalt',
+    primary: '#1D4ED8',
+    primaryDark: '#1E3A8A',
+    secondary: '#0284C7',
+    soft: '#EFF6FF',
+    softAlt: '#E0F2FE',
+    border: '#BFDBFE',
+    rgbPrimary: [29, 78, 216],
+    rgbSecondary: [2, 132, 199],
+  },
+  emerald: {
+    key: 'emerald',
+    primary: '#059669',
+    primaryDark: '#065F46',
+    secondary: '#0D9488',
+    soft: '#ECFDF5',
+    softAlt: '#CCFBF1',
+    border: '#A7F3D0',
+    rgbPrimary: [5, 150, 105],
+    rgbSecondary: [13, 148, 136],
+  },
+  indigo: {
+    key: 'indigo',
+    primary: '#4338CA',
+    primaryDark: '#312E81',
+    secondary: '#2563EB',
+    soft: '#EEF2FF',
+    softAlt: '#DBEAFE',
+    border: '#C7D2FE',
+    rgbPrimary: [67, 56, 202],
+    rgbSecondary: [37, 99, 235],
+  },
+  amber: {
+    key: 'amber',
+    primary: '#C2410C',
+    primaryDark: '#9A3412',
+    secondary: '#D97706',
+    soft: '#FFF7ED',
+    softAlt: '#FEF3C7',
+    border: '#FED7AA',
+    rgbPrimary: [194, 65, 12],
+    rgbSecondary: [217, 119, 6],
+  },
+};
+
+export function resolveSiteAccent(): PdfAccentKey {
+  if (typeof document === 'undefined') return 'cobalt';
+  const raw = document.documentElement.getAttribute('data-accent');
+  if (raw === 'emerald' || raw === 'indigo' || raw === 'amber') return raw;
+  return 'cobalt';
+}
+
+function getPalette(key?: PdfAccentKey): PdfPalette {
+  return PDF_PALETTES[key ?? resolveSiteAccent()];
+}
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
@@ -142,6 +214,137 @@ function drawRoundedRect(
     ctx.lineWidth = lineWidth;
     ctx.stroke();
   }
+}
+
+function roundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function drawGradientBadge(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  label: string,
+  palette: PdfPalette
+) {
+  const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+  grad.addColorStop(0, palette.primary);
+  grad.addColorStop(1, palette.secondary);
+  roundedRectPath(ctx, x, y, w, h, r);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.font = `700 10px ${FONT_MONO}`;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.direction = 'ltr';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + w / 2, y + h / 2 + 0.5);
+}
+
+function drawSourceIdPill(
+  ctx: CanvasRenderingContext2D,
+  rightX: number,
+  y: number,
+  id: string,
+  palette: PdfPalette
+) {
+  ctx.font = `600 8.5px ${FONT_MONO}`;
+  const pillW = Math.max(42, ctx.measureText(id).width + 10);
+  drawRoundedRect(ctx, rightX - pillW, y, pillW, 15, 4, palette.soft, palette.border, 0.8);
+  ctx.fillStyle = palette.primaryDark;
+  ctx.direction = 'ltr';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(id, rightX - pillW / 2, y + 7.8);
+}
+
+function drawCardShell(
+  ctx: CanvasRenderingContext2D,
+  y: number,
+  h: number,
+  palette: PdfPalette
+) {
+  ctx.save();
+  drawRoundedRect(ctx, PAD_X, y, INNER_W, h, 8, '#FFFFFF', '#D8E2EE', 1);
+  // Crisp vertical brand accent stripe clipped cleanly inside rounded corners
+  roundedRectPath(ctx, PAD_X, y, INNER_W, h, 8);
+  ctx.clip();
+  const stripeGrad = ctx.createLinearGradient(PAD_X, y, PAD_X, y + h);
+  stripeGrad.addColorStop(0, palette.primary);
+  stripeGrad.addColorStop(1, palette.secondary);
+  ctx.fillStyle = stripeGrad;
+  ctx.fillRect(PAD_X, y, 3.5, h);
+  ctx.restore();
+}
+
+function drawMemoryHookBox(
+  ctx: CanvasRenderingContext2D,
+  measureCtx: CanvasRenderingContext2D,
+  x: number,
+  cy: number,
+  width: number,
+  text: string,
+  hookH: number
+) {
+  drawRoundedRect(ctx, x, cy, width, hookH, 5, '#FFFBEB', '#FDE68A', 0.9);
+  ctx.fillStyle = '#D97706';
+  ctx.fillRect(x + width - 3, cy + 2, 3, hookH - 4);
+  const lines = wrapLines(measureCtx, `تذكرة سريعة: ${text}`, width - 16, `600 9.8px ${FONT_AR}`);
+  ctx.font = `600 9.8px ${FONT_AR}`;
+  ctx.fillStyle = '#92400E';
+  ctx.direction = 'rtl';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'top';
+  let hy = cy + 4;
+  for (const line of lines) {
+    ctx.fillText(line, x + width - 10, hy);
+    hy += 16;
+  }
+}
+
+function drawHeroBanner(
+  ctx: CanvasRenderingContext2D,
+  y: number,
+  h: number,
+  palette: PdfPalette
+) {
+  ctx.save();
+  roundedRectPath(ctx, PAD_X, y, INNER_W, h, 10);
+  ctx.clip();
+  const grad = ctx.createLinearGradient(PAD_X, y, PAD_X + INNER_W, y + h);
+  grad.addColorStop(0, palette.primaryDark);
+  grad.addColorStop(0.6, palette.primary);
+  grad.addColorStop(1, palette.secondary);
+  ctx.fillStyle = grad;
+  ctx.fillRect(PAD_X, y, INNER_W, h);
+
+  // Subtle decorative geometry for crisp editorial polish
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.beginPath();
+  ctx.arc(PAD_X + INNER_W - 22, y - 10, 74, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.beginPath();
+  ctx.arc(PAD_X + INNER_W - 92, y + h + 20, 62, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawBilingualBlock(
@@ -255,8 +458,10 @@ class CanvasPageManager {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private hasDrawnOnCurrent = false;
+  private palette: PdfPalette;
 
-  constructor() {
+  constructor(palette: PdfPalette) {
+    this.palette = palette;
     this.canvas = document.createElement('canvas');
     this.canvas.width = PAGE_W * SCALE;
     this.canvas.height = PAGE_H * SCALE;
@@ -271,6 +476,15 @@ class CanvasPageManager {
     this.ctx.scale(SCALE, SCALE);
     this.ctx.fillStyle = '#FFFFFF';
     this.ctx.fillRect(0, 0, PAGE_W, PAGE_H);
+
+    // Subtle branded top ribbon across every A4 page
+    const ribbon = this.ctx.createLinearGradient(0, 0, PAGE_W, 0);
+    ribbon.addColorStop(0, this.palette.primaryDark);
+    ribbon.addColorStop(0.55, this.palette.primary);
+    ribbon.addColorStop(1, this.palette.secondary);
+    this.ctx.fillStyle = ribbon;
+    this.ctx.fillRect(0, 0, PAGE_W, 6);
+
     this.cursorY = PAD_TOP;
     this.hasDrawnOnCurrent = true;
   }
@@ -310,20 +524,10 @@ function drawDocumentHeader(
   ctx: CanvasRenderingContext2D,
   measureCtx: CanvasRenderingContext2D,
   y: number,
-  input: GenerateQuestionsPdfInput
+  input: GenerateQuestionsPdfInput,
+  palette: PdfPalette
 ): number {
   const totalQ = input.mcqItems.length + input.tfItems.length + input.shortItems.length;
-  let cy = y;
-
-  // Course eyebrow
-  ctx.direction = 'ltr';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = `700 9.5px ${FONT_EN}`;
-  ctx.fillStyle = '#64748B';
-  ctx.fillText('CST304 · SECURED NETWORK FINAL BANK', PAD_X, cy);
-
-  // Right meta box
   const badgeText =
     input.mode === 'with-answers'
       ? input.language === 'ar'
@@ -333,112 +537,137 @@ function drawDocumentHeader(
         ? 'ورقة امتحان'
         : 'EXAM SHEET';
   ctx.font = `700 9.5px ${input.language === 'ar' ? FONT_AR : FONT_MONO}`;
-  const badgeW = Math.max(76, ctx.measureText(badgeText).width + 16);
-  drawRoundedRect(ctx, PAGE_W - PAD_X - badgeW, cy, badgeW, 20, 4, '#F1F5F9', '#64748B', 1);
-  ctx.fillStyle = '#0F172A';
+  const badgeW = Math.max(84, ctx.measureText(badgeText).width + 20);
+  const titleW = INNER_W - badgeW - 44;
+
+  // Measure banner height first so Arabic + English multi-line titles always fit comfortably
+  const tLines = wrapLines(measureCtx, input.titleEn, titleW, `800 17px ${FONT_EN}`);
+  const arLines =
+    input.language !== 'en'
+      ? wrapLines(measureCtx, input.titleAr, titleW, `700 13.5px ${FONT_AR}`)
+      : [];
+  const innerTextH = 19 + tLines.length * 22 + (arLines.length > 0 ? 4 + arLines.length * 21 : 0);
+  const bannerH = Math.max(82, innerTextH + 28);
+
+  drawHeroBanner(ctx, y, bannerH, palette);
+
+  let cy = y + 14;
+  // Course eyebrow chip
+  ctx.direction = 'ltr';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = `700 9px ${FONT_MONO}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
+  ctx.fillText('CST304  ·  SECURED NETWORK FINAL BANK', PAD_X + 18, cy);
+
+  // Right translucent mode badge
+  const bx = PAGE_W - PAD_X - 18 - badgeW;
+  drawRoundedRect(ctx, bx, cy - 2, badgeW, 21, 5, 'rgba(255,255,255,0.2)', 'rgba(255,255,255,0.45)', 1);
+  ctx.fillStyle = '#FFFFFF';
   ctx.direction = input.language === 'ar' ? 'rtl' : 'ltr';
   ctx.textAlign = 'center';
-  ctx.fillText(badgeText, PAGE_W - PAD_X - badgeW / 2, cy + 4);
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 9.5px ${input.language === 'ar' ? FONT_AR : FONT_MONO}`;
+  ctx.fillText(badgeText, bx + badgeW / 2, cy + 9);
 
+  // Question count & date under badge
   ctx.direction = 'ltr';
   ctx.textAlign = 'right';
-  ctx.font = `700 10.5px ${FONT_MONO}`;
-  ctx.fillStyle = '#0F172A';
-  ctx.fillText(`${totalQ} Questions`, PAGE_W - PAD_X, cy + 25);
+  ctx.textBaseline = 'top';
+  ctx.font = `700 11px ${FONT_MONO}`;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(`${totalQ} Questions`, PAGE_W - PAD_X - 18, cy + 28);
   ctx.font = `500 9.5px ${FONT_EN}`;
-  ctx.fillStyle = '#64748B';
-  ctx.fillText(input.dateStr, PAGE_W - PAD_X, cy + 40);
+  ctx.fillStyle = 'rgba(255,255,255,0.82)';
+  ctx.fillText(input.dateStr, PAGE_W - PAD_X - 18, cy + 44);
 
-  // Main title
-  const titleW = INNER_W - badgeW - 24;
-  cy += 15;
-  const tLines = wrapLines(measureCtx, input.titleEn, titleW, `800 17px ${FONT_EN}`);
+  // Main English title
+  cy += 19;
   ctx.font = `800 17px ${FONT_EN}`;
-  ctx.fillStyle = '#0F172A';
+  ctx.fillStyle = '#FFFFFF';
   ctx.direction = 'ltr';
   ctx.textAlign = 'left';
   for (const line of tLines) {
-    ctx.fillText(line, PAD_X, cy);
+    ctx.fillText(line, PAD_X + 18, cy);
     cy += 22;
   }
 
-  if (input.language !== 'en') {
-    const arLines = wrapLines(measureCtx, input.titleAr, titleW, `700 13.5px ${FONT_AR}`);
+  // Arabic subtitle
+  if (arLines.length > 0) {
+    cy += 3;
     ctx.font = `700 13.5px ${FONT_AR}`;
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
     ctx.direction = 'rtl';
     ctx.textAlign = 'right';
     for (const line of arLines) {
-      ctx.fillText(line, PAD_X + titleW, cy);
+      ctx.fillText(line, PAD_X + 18 + titleW, cy);
       cy += 21;
     }
   }
 
-  cy = Math.max(cy, y + 58);
+  cy = y + bannerH + 10;
 
   if (input.mode === 'exam-blank') {
-    cy += 8;
-    ctx.strokeStyle = '#94A3B8';
-    ctx.setLineDash([4, 3]);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(PAD_X, cy);
-    ctx.lineTo(PAGE_W - PAD_X, cy);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    cy += 10;
-
-    const colW = (INNER_W - 36) / 3;
+    const stripH = 44;
+    drawRoundedRect(ctx, PAD_X, cy, INNER_W, stripH, 7, palette.soft, palette.border, 1);
+    const colW = (INNER_W - 60) / 3;
     const labels =
       input.language !== 'en'
         ? ['Name / الاسم:', 'ID / الرقم:', 'Score / الدرجة:']
         : ['Name:', 'Student ID:', 'Score:'];
     labels.forEach((lbl, idx) => {
-      const lx = PAD_X + idx * (colW + 18);
-      ctx.font = `600 10.5px ${FONT_AR}`;
-      ctx.fillStyle = '#334155';
+      const lx = PAD_X + 14 + idx * (colW + 16);
+      ctx.font = `700 9.8px ${FONT_AR}`;
+      ctx.fillStyle = palette.primaryDark;
       ctx.direction = 'ltr';
       ctx.textAlign = 'left';
-      ctx.fillText(lbl, lx, cy);
-      ctx.strokeStyle = '#64748B';
+      ctx.textBaseline = 'top';
+      ctx.fillText(lbl, lx, cy + 8);
+      ctx.strokeStyle = palette.primary;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(lx, cy + 22);
-      ctx.lineTo(lx + colW, cy + 22);
+      ctx.moveTo(lx, cy + 32);
+      ctx.lineTo(lx + colW, cy + 32);
       ctx.stroke();
     });
-    cy += 30;
+    cy += stripH + 10;
+  } else {
+    cy += 2;
   }
 
-  cy += 6;
-  ctx.strokeStyle = '#0F172A';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(PAD_X, cy);
-  ctx.lineTo(PAGE_W - PAD_X, cy);
-  ctx.stroke();
-
-  return cy + 12;
+  return cy;
 }
 
 function drawSectionBanner(
   ctx: CanvasRenderingContext2D,
   y: number,
   leftText: string,
-  rightText: string | null
+  rightText: string | null,
+  palette: PdfPalette
 ) {
-  drawRoundedRect(ctx, PAD_X, y, INNER_W, 26, 4, '#F1F5F9', '#CBD5E1', 1);
+  ctx.save();
+  drawRoundedRect(ctx, PAD_X, y, INNER_W, 28, 6, palette.soft, palette.border, 1);
+  roundedRectPath(ctx, PAD_X, y, INNER_W, 28, 6);
+  ctx.clip();
+  ctx.fillStyle = palette.primary;
+  ctx.fillRect(PAD_X, y, 4.5, 28);
+  if (rightText) {
+    ctx.fillStyle = palette.secondary;
+    ctx.fillRect(PAGE_W - PAD_X - 4.5, y, 4.5, 28);
+  }
+  ctx.restore();
+
   ctx.textBaseline = 'middle';
-  ctx.font = `700 11.5px ${FONT_EN}`;
-  ctx.fillStyle = '#0F172A';
+  ctx.font = `700 11.2px ${FONT_EN}`;
+  ctx.fillStyle = palette.primaryDark;
   ctx.direction = 'ltr';
   ctx.textAlign = 'left';
-  ctx.fillText(leftText, PAD_X + 10, y + 13.5);
+  ctx.fillText(leftText, PAD_X + 13, y + 14.5);
   if (rightText) {
-    ctx.font = `700 11.5px ${FONT_AR}`;
+    ctx.font = `700 11.2px ${FONT_AR}`;
     ctx.direction = 'rtl';
     ctx.textAlign = 'right';
-    ctx.fillText(rightText, PAGE_W - PAD_X - 10, y + 13.5);
+    ctx.fillText(rightText, PAGE_W - PAD_X - 13, y + 14.5);
   }
 }
 
@@ -451,11 +680,12 @@ function renderMcqCard(
   language: LanguageMode,
   mode: PdfExportMode,
   mcqOrderMap: Record<string, ('A' | 'B' | 'C' | 'D')[]>,
+  palette: PdfPalette,
   dryRun: boolean
 ): number {
-  const pad = 11;
-  const contentX = PAD_X + pad + 28;
-  const contentW = INNER_W - pad * 2 - 28;
+  const pad = 12;
+  const contentX = PAD_X + pad + 29;
+  const contentW = INNER_W - pad * 2 - 29;
   const order = mcqOrderMap[question.id];
   const orderedOpts = order
     ? order
@@ -469,7 +699,7 @@ function renderMcqCard(
   const qH = drawBilingualBlock(ctx, measureCtx, {
     x: contentX,
     y: y + h,
-    width: contentW - 36,
+    width: contentW - 52,
     en: question.questionEn,
     ar: question.questionAr,
     language,
@@ -570,31 +800,21 @@ function renderMcqCard(
   h += pad - 2;
   if (dryRun) return h;
 
-  // Draw card frame
-  drawRoundedRect(ctx, PAD_X, y, INNER_W, h, 8, '#FFFFFF', '#CBD5E1', 1);
+  // Draw branded card shell
+  drawCardShell(ctx, y, h, palette);
 
-  // Number badge
-  drawRoundedRect(ctx, PAD_X + pad, y + pad, 22, 19, 4, '#0F172A');
-  ctx.font = `700 10px ${FONT_MONO}`;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.direction = 'ltr';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(pad2(num), PAD_X + pad + 11, y + pad + 9.5);
+  // Gradient question number pill
+  drawGradientBadge(ctx, PAD_X + pad, y + pad, 23, 20, 5, pad2(num), palette);
 
-  // Source ID
-  ctx.font = `500 9px ${FONT_MONO}`;
-  ctx.fillStyle = '#94A3B8';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'top';
-  ctx.fillText(question.id, PAD_X + INNER_W - pad, y + pad + 2);
+  // Soft source ID pill
+  drawSourceIdPill(ctx, PAD_X + INNER_W - pad, y + pad + 1, question.id, palette);
 
   // Question text
   let cy = y + pad;
   drawBilingualBlock(ctx, measureCtx, {
     x: contentX,
     y: cy,
-    width: contentW - 36,
+    width: contentW - 52,
     en: question.questionEn,
     ar: question.questionAr,
     language,
@@ -613,25 +833,27 @@ function renderMcqCard(
       item.rowY,
       optW,
       item.boxH,
-      5,
-      highlight ? '#ECFDF5' : '#FFFFFF',
-      highlight ? '#047857' : '#E2E8F0',
+      6,
+      highlight ? '#ECFDF5' : '#F8FAFC',
+      highlight ? '#059669' : '#E2E8F0',
       highlight ? 1.5 : 1
     );
 
     // Letter circle
     ctx.beginPath();
-    ctx.arc(item.colX + 12, item.rowY + 13, 7.5, 0, Math.PI * 2);
+    ctx.arc(item.colX + 12, item.rowY + 13, 7.8, 0, Math.PI * 2);
     if (highlight) {
-      ctx.fillStyle = '#047857';
+      ctx.fillStyle = '#059669';
       ctx.fill();
     } else {
-      ctx.strokeStyle = '#64748B';
+      ctx.fillStyle = palette.soft;
+      ctx.fill();
+      ctx.strokeStyle = palette.border;
       ctx.lineWidth = 1.2;
       ctx.stroke();
     }
     ctx.font = `700 8.8px ${FONT_MONO}`;
-    ctx.fillStyle = highlight ? '#FFFFFF' : '#334155';
+    ctx.fillStyle = highlight ? '#FFFFFF' : palette.primaryDark;
     ctx.direction = 'ltr';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -697,25 +919,7 @@ function renderMcqCard(
     cy += expH + 4;
 
     if (question.memoryHookAr && language !== 'en' && hookH > 0) {
-      drawRoundedRect(ctx, contentX, cy, contentW, hookH, 4, '#F8FAFC');
-      ctx.strokeStyle = '#64748B';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(contentX + contentW - 1.5, cy + 2);
-      ctx.lineTo(contentX + contentW - 1.5, cy + hookH - 2);
-      ctx.stroke();
-
-      const lines = wrapLines(measureCtx, `تذكرة سريعة: ${question.memoryHookAr}`, contentW - 14, `600 9.8px ${FONT_AR}`);
-      ctx.font = `600 9.8px ${FONT_AR}`;
-      ctx.fillStyle = '#334155';
-      ctx.direction = 'rtl';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'top';
-      let hy = cy + 4;
-      for (const line of lines) {
-        ctx.fillText(line, contentX + contentW - 9, hy);
-        hy += 16;
-      }
+      drawMemoryHookBox(ctx, measureCtx, contentX, cy, contentW, question.memoryHookAr, hookH);
     }
   }
 
@@ -730,12 +934,13 @@ function renderTfCard(
   question: TFQuestion,
   language: LanguageMode,
   mode: PdfExportMode,
+  palette: PdfPalette,
   dryRun: boolean
 ): number {
-  const pad = 10;
-  const contentX = PAD_X + pad + 28;
-  const rightAreaW = 72;
-  const contentW = INNER_W - pad * 2 - 28;
+  const pad = 11;
+  const contentX = PAD_X + pad + 29;
+  const rightAreaW = 74;
+  const contentW = INNER_W - pad * 2 - 29;
   const qW = contentW - rightAreaW - 8;
 
   let h = pad;
@@ -781,15 +986,8 @@ function renderTfCard(
   h += pad;
   if (dryRun) return h;
 
-  drawRoundedRect(ctx, PAD_X, y, INNER_W, h, 8, '#FFFFFF', '#CBD5E1', 1);
-
-  drawRoundedRect(ctx, PAD_X + pad, y + pad, 22, 19, 4, '#0F172A');
-  ctx.font = `700 10px ${FONT_MONO}`;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.direction = 'ltr';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(pad2(num), PAD_X + pad + 11, y + pad + 9.5);
+  drawCardShell(ctx, y, h, palette);
+  drawGradientBadge(ctx, PAD_X + pad, y + pad, 23, 20, 5, pad2(num), palette);
 
   drawBilingualBlock(ctx, measureCtx, {
     x: contentX,
@@ -809,12 +1007,14 @@ function renderTfCard(
   if (mode === 'exam-blank') {
     const drawOpt = (ox: number, lbl: string) => {
       ctx.beginPath();
-      ctx.arc(ox + 7, y + pad + 9, 6.5, 0, Math.PI * 2);
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 1.2;
+      ctx.arc(ox + 7, y + pad + 9, 6.8, 0, Math.PI * 2);
+      ctx.fillStyle = palette.soft;
+      ctx.fill();
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 1.3;
       ctx.stroke();
       ctx.font = `700 9.5px ${FONT_MONO}`;
-      ctx.fillStyle = '#334155';
+      ctx.fillStyle = palette.primaryDark;
       ctx.direction = 'ltr';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
@@ -875,25 +1075,7 @@ function renderTfCard(
     cy += expH + 4;
 
     if (question.memoryHookAr && language !== 'en' && hookH > 0) {
-      drawRoundedRect(ctx, contentX, cy, contentW, hookH, 4, '#F8FAFC');
-      ctx.strokeStyle = '#64748B';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(contentX + contentW - 1.5, cy + 2);
-      ctx.lineTo(contentX + contentW - 1.5, cy + hookH - 2);
-      ctx.stroke();
-
-      const lines = wrapLines(measureCtx, `تذكرة سريعة: ${question.memoryHookAr}`, contentW - 14, `600 9.8px ${FONT_AR}`);
-      ctx.font = `600 9.8px ${FONT_AR}`;
-      ctx.fillStyle = '#334155';
-      ctx.direction = 'rtl';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'top';
-      let hy = cy + 4;
-      for (const line of lines) {
-        ctx.fillText(line, contentX + contentW - 9, hy);
-        hy += 16;
-      }
+      drawMemoryHookBox(ctx, measureCtx, contentX, cy, contentW, question.memoryHookAr, hookH);
     }
   }
 
@@ -908,17 +1090,18 @@ function renderShortCard(
   question: ShortAnswerQuestion,
   language: LanguageMode,
   mode: PdfExportMode,
+  palette: PdfPalette,
   dryRun: boolean
 ): number {
-  const pad = 11;
-  const contentX = PAD_X + pad + 28;
-  const contentW = INNER_W - pad * 2 - 28;
+  const pad = 12;
+  const contentX = PAD_X + pad + 29;
+  const contentW = INNER_W - pad * 2 - 29;
 
   let h = pad;
   const qH = drawBilingualBlock(ctx, measureCtx, {
     x: contentX,
     y: y + h,
-    width: contentW - 36,
+    width: contentW - 52,
     en: question.questionEn,
     ar: question.questionAr,
     language,
@@ -952,26 +1135,14 @@ function renderShortCard(
   h += pad;
   if (dryRun) return h;
 
-  drawRoundedRect(ctx, PAD_X, y, INNER_W, h, 8, '#FFFFFF', '#CBD5E1', 1);
-
-  drawRoundedRect(ctx, PAD_X + pad, y + pad, 22, 19, 4, '#0F172A');
-  ctx.font = `700 10px ${FONT_MONO}`;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.direction = 'ltr';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(pad2(num), PAD_X + pad + 11, y + pad + 9.5);
-
-  ctx.font = `500 9px ${FONT_MONO}`;
-  ctx.fillStyle = '#94A3B8';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'top';
-  ctx.fillText(question.id, PAD_X + INNER_W - pad, y + pad + 2);
+  drawCardShell(ctx, y, h, palette);
+  drawGradientBadge(ctx, PAD_X + pad, y + pad, 23, 20, 5, pad2(num), palette);
+  drawSourceIdPill(ctx, PAD_X + INNER_W - pad, y + pad + 1, question.id, palette);
 
   drawBilingualBlock(ctx, measureCtx, {
     x: contentX,
     y: y + pad,
-    width: contentW - 36,
+    width: contentW - 52,
     en: question.questionEn,
     ar: question.questionAr,
     language,
@@ -983,20 +1154,21 @@ function renderShortCard(
 
   const cy = y + pad + Math.max(20, qH) + 8;
   if (mode === 'exam-blank') {
-    ctx.strokeStyle = '#94A3B8';
-    ctx.setLineDash([2, 3]);
+    drawRoundedRect(ctx, contentX, cy, contentW, 84, 6, '#FAFCFF', palette.border, 0.8);
+    ctx.strokeStyle = palette.border;
+    ctx.setLineDash([3, 3]);
     ctx.lineWidth = 1;
     for (let i = 0; i < 4; i++) {
-      const ly = cy + 16 + i * 21;
+      const ly = cy + 18 + i * 20;
       ctx.beginPath();
-      ctx.moveTo(contentX, ly);
-      ctx.lineTo(PAD_X + INNER_W - pad, ly);
+      ctx.moveTo(contentX + 10, ly);
+      ctx.lineTo(contentX + contentW - 10, ly);
       ctx.stroke();
     }
     ctx.setLineDash([]);
   } else {
-    drawRoundedRect(ctx, contentX, cy, contentW, ansBoxH, 5, '#ECFDF5', '#A7F3D0', 1);
-    ctx.fillStyle = '#047857';
+    drawRoundedRect(ctx, contentX, cy, contentW, ansBoxH, 6, '#ECFDF5', '#A7F3D0', 1);
+    ctx.fillStyle = '#059669';
     ctx.fillRect(contentX, cy, 4, ansBoxH);
 
     ctx.font = `700 9.5px ${language === 'ar' ? FONT_AR : FONT_EN}`;
@@ -1029,64 +1201,64 @@ function renderShortCard(
   return h;
 }
 
-function drawBubbleSheetPages(pm: CanvasPageManager, input: GenerateQuestionsPdfInput) {
+function drawBubbleSheetPages(
+  pm: CanvasPageManager,
+  input: GenerateQuestionsPdfInput,
+  palette: PdfPalette
+) {
   pm.addPage();
   let ctx = pm.getCtx();
   let cy = pm.cursorY;
 
+  drawHeroBanner(ctx, cy, 60, palette);
   ctx.font = `800 16px ${FONT_EN}`;
-  ctx.fillStyle = '#0F172A';
+  ctx.fillStyle = '#FFFFFF';
   ctx.direction = 'ltr';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText('OMR Bubble Sheet · Answer Sheet', PAD_X, cy);
+  ctx.fillText('OMR Bubble Sheet  ·  Answer Sheet', PAD_X + 18, cy + 12);
   if (input.language !== 'en') {
     ctx.font = `800 14.5px ${FONT_AR}`;
     ctx.direction = 'rtl';
     ctx.textAlign = 'right';
-    ctx.fillText('ورقة الإجابة (بابل شيت)', PAGE_W - PAD_X, cy);
+    ctx.fillText('ورقة الإجابة (بابل شيت)', PAGE_W - PAD_X - 18, cy + 12);
   }
-  cy += 24;
-  ctx.font = `500 10px ${FONT_EN}`;
-  ctx.fillStyle = '#475569';
+  ctx.font = `500 9.8px ${FONT_EN}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
   ctx.direction = 'ltr';
   ctx.textAlign = 'left';
-  ctx.fillText(input.titleEn, PAD_X, cy);
-  cy += 18;
-  ctx.strokeStyle = '#0F172A';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(PAD_X, cy);
-  ctx.lineTo(PAGE_W - PAD_X, cy);
-  ctx.stroke();
-  cy += 14;
+  ctx.fillText(input.titleEn, PAD_X + 18, cy + 36);
+  cy += 70;
 
-  // Name / ID lines
-  ctx.font = `600 10.5px ${FONT_AR}`;
-  ctx.fillStyle = '#334155';
-  ctx.fillText('Name / الاسم:', PAD_X, cy);
-  ctx.strokeStyle = '#64748B';
+  // Branded Name / ID strip
+  drawRoundedRect(ctx, PAD_X, cy, INNER_W, 38, 7, palette.soft, palette.border, 1);
+  ctx.font = `700 10px ${FONT_AR}`;
+  ctx.fillStyle = palette.primaryDark;
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Name / الاسم:', PAD_X + 14, cy + 19);
+  ctx.strokeStyle = palette.primary;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(PAD_X + 86, cy + 12);
-  ctx.lineTo(PAGE_W / 2 - 14, cy + 12);
+  ctx.moveTo(PAD_X + 94, cy + 25);
+  ctx.lineTo(PAGE_W / 2 - 14, cy + 25);
   ctx.stroke();
-  ctx.fillText('ID / الرقم:', PAGE_W / 2 + 8, cy);
+  ctx.fillText('ID / الرقم:', PAGE_W / 2 + 12, cy + 19);
   ctx.beginPath();
-  ctx.moveTo(PAGE_W / 2 + 78, cy + 12);
-  ctx.lineTo(PAGE_W - PAD_X, cy + 12);
+  ctx.moveTo(PAGE_W / 2 + 78, cy + 25);
+  ctx.lineTo(PAGE_W - PAD_X - 14, cy + 25);
   ctx.stroke();
-  cy += 26;
-  pm.cursorY = cy;
+  pm.cursorY = cy + 50;
 
   const drawBubbleCircle = (cx: number, by: number, label: string) => {
     ctx.beginPath();
     ctx.arc(cx, by, 8.5, 0, Math.PI * 2);
-    ctx.strokeStyle = '#0F172A';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.strokeStyle = palette.primary;
     ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.font = `700 9px ${FONT_MONO}`;
-    ctx.fillStyle = '#0F172A';
+    ctx.fillStyle = palette.primaryDark;
     ctx.direction = 'ltr';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1094,30 +1266,36 @@ function drawBubbleSheetPages(pm: CanvasPageManager, input: GenerateQuestionsPdf
   };
 
   if (input.mcqItems.length > 0) {
-    drawSectionBanner(ctx, pm.cursorY, `Multiple Choice (MCQ) · ${input.mcqItems.length}`, input.language !== 'en' ? 'الاختيارات' : null);
-    pm.cursorY += 34;
+    drawSectionBanner(
+      ctx,
+      pm.cursorY,
+      `Multiple Choice (MCQ) · ${input.mcqItems.length}`,
+      input.language !== 'en' ? 'الاختيارات' : null,
+      palette
+    );
+    pm.cursorY += 36;
 
     const colW = (INNER_W - 28) / 2;
     const rowH = 26;
     for (let i = 0; i < input.mcqItems.length; i += 2) {
       if (pm.cursorY + rowH > CONTENT_MAX_Y) {
         ctx = pm.addPage();
-        drawSectionBanner(ctx, pm.cursorY, 'Multiple Choice (continued)', null);
-        pm.cursorY += 34;
+        drawSectionBanner(ctx, pm.cursorY, 'Multiple Choice (continued)', null, palette);
+        pm.cursorY += 36;
       }
       const pair = [input.mcqItems[i], input.mcqItems[i + 1]].filter(Boolean);
       pair.forEach((item, colIdx) => {
         const bx = PAD_X + colIdx * (colW + 28);
         const by = pm.cursorY;
-        ctx.strokeStyle = '#E2E8F0';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = palette.border;
+        ctx.lineWidth = 0.8;
         ctx.beginPath();
         ctx.moveTo(bx, by + rowH - 2);
         ctx.lineTo(bx + colW, by + rowH - 2);
         ctx.stroke();
 
         ctx.font = `700 10.5px ${FONT_MONO}`;
-        ctx.fillStyle = '#0F172A';
+        ctx.fillStyle = palette.primaryDark;
         ctx.direction = 'ltr';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
@@ -1129,37 +1307,43 @@ function drawBubbleSheetPages(pm: CanvasPageManager, input: GenerateQuestionsPdf
       });
       pm.cursorY += rowH;
     }
-    pm.cursorY += 14;
+    pm.cursorY += 16;
   }
 
   if (input.tfItems.length > 0) {
     if (pm.cursorY + 66 > CONTENT_MAX_Y) {
       ctx = pm.addPage();
     }
-    drawSectionBanner(ctx, pm.cursorY, `True / False · ${input.tfItems.length}`, input.language !== 'en' ? 'صح / خطأ' : null);
-    pm.cursorY += 34;
+    drawSectionBanner(
+      ctx,
+      pm.cursorY,
+      `True / False · ${input.tfItems.length}`,
+      input.language !== 'en' ? 'صح / خطأ' : null,
+      palette
+    );
+    pm.cursorY += 36;
 
     const colW = (INNER_W - 36) / 3;
     const rowH = 26;
     for (let i = 0; i < input.tfItems.length; i += 3) {
       if (pm.cursorY + rowH > CONTENT_MAX_Y) {
         ctx = pm.addPage();
-        drawSectionBanner(ctx, pm.cursorY, 'True / False (continued)', null);
-        pm.cursorY += 34;
+        drawSectionBanner(ctx, pm.cursorY, 'True / False (continued)', null, palette);
+        pm.cursorY += 36;
       }
       const group = [input.tfItems[i], input.tfItems[i + 1], input.tfItems[i + 2]].filter(Boolean);
       group.forEach((item, colIdx) => {
         const bx = PAD_X + colIdx * (colW + 18);
         const by = pm.cursorY;
-        ctx.strokeStyle = '#E2E8F0';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = palette.border;
+        ctx.lineWidth = 0.8;
         ctx.beginPath();
         ctx.moveTo(bx, by + rowH - 2);
         ctx.lineTo(bx + colW, by + rowH - 2);
         ctx.stroke();
 
         ctx.font = `700 10.5px ${FONT_MONO}`;
-        ctx.fillStyle = '#0F172A';
+        ctx.fillStyle = palette.primaryDark;
         ctx.direction = 'ltr';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
@@ -1176,33 +1360,34 @@ function drawBubbleSheetPages(pm: CanvasPageManager, input: GenerateQuestionsPdf
 function drawAnswerKeyPages(
   pm: CanvasPageManager,
   measureCtx: CanvasRenderingContext2D,
-  input: GenerateQuestionsPdfInput
+  input: GenerateQuestionsPdfInput,
+  palette: PdfPalette
 ) {
   pm.addPage();
   let ctx = pm.getCtx();
-  let cy = pm.cursorY;
+  const cy = pm.cursorY;
 
+  drawHeroBanner(ctx, cy, 56, palette);
   ctx.font = `800 16px ${FONT_EN}`;
-  ctx.fillStyle = '#0F172A';
+  ctx.fillStyle = '#FFFFFF';
   ctx.direction = 'ltr';
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText('Answer Key · نموذج الإجابة', PAD_X, cy);
-  cy += 24;
-  ctx.strokeStyle = '#0F172A';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(PAD_X, cy);
-  ctx.lineTo(PAGE_W - PAD_X, cy);
-  ctx.stroke();
-  pm.cursorY = cy + 14;
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Answer Key  ·  Model Solutions', PAD_X + 18, cy + 28);
+  if (input.language !== 'en') {
+    ctx.font = `800 14.5px ${FONT_AR}`;
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'right';
+    ctx.fillText('نموذج الإجابة', PAGE_W - PAD_X - 18, cy + 28);
+  }
+  pm.cursorY = cy + 70;
 
   const objAll = [...input.mcqItems, ...input.tfItems];
   if (objAll.length > 0) {
     const cols = 5;
     const gap = 8;
     const cellW = (INNER_W - gap * (cols - 1)) / cols;
-    const cellH = 26;
+    const cellH = 28;
 
     for (let i = 0; i < objAll.length; i += cols) {
       if (pm.cursorY + cellH > CONTENT_MAX_Y) {
@@ -1212,13 +1397,14 @@ function drawAnswerKeyPages(
       row.forEach((item, ci) => {
         const cx = PAD_X + ci * (cellW + gap);
         const ry = pm.cursorY;
-        drawRoundedRect(ctx, cx, ry, cellW, cellH, 4, '#F8FAFC', '#CBD5E1', 1);
-        ctx.font = `700 10.5px ${FONT_MONO}`;
-        ctx.fillStyle = '#475569';
+        drawRoundedRect(ctx, cx, ry, cellW, cellH, 6, '#FFFFFF', palette.border, 1);
+        drawRoundedRect(ctx, cx + 4, ry + 4, 34, cellH - 8, 4, palette.soft);
+        ctx.font = `700 10px ${FONT_MONO}`;
+        ctx.fillStyle = palette.primaryDark;
         ctx.direction = 'ltr';
-        ctx.textAlign = 'left';
+        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(pad2(item.num), cx + 9, ry + cellH / 2 + 0.5);
+        ctx.fillText(pad2(item.num), cx + 21, ry + cellH / 2 + 0.5);
 
         const ans =
           item.question.type === 'mcq'
@@ -1226,14 +1412,14 @@ function drawAnswerKeyPages(
             : item.question.answer
               ? 'T'
               : 'F';
-        ctx.font = `800 11px ${FONT_MONO}`;
-        ctx.fillStyle = '#047857';
-        ctx.textAlign = 'right';
-        ctx.fillText(ans, cx + cellW - 9, ry + cellH / 2 + 0.5);
+        ctx.font = `800 11.5px ${FONT_MONO}`;
+        ctx.fillStyle = item.question.type === 'tf' && !item.question.answer ? '#BE123C' : '#059669';
+        ctx.textAlign = 'center';
+        ctx.fillText(ans, cx + cellW - 22, ry + cellH / 2 + 0.5);
       });
       pm.cursorY += cellH + 6;
     }
-    pm.cursorY += 12;
+    pm.cursorY += 14;
   }
 
   if (input.shortItems.length > 0) {
@@ -1244,9 +1430,10 @@ function drawAnswerKeyPages(
       ctx,
       pm.cursorY,
       'Short Answer Key',
-      input.language !== 'en' ? 'إجابات الأسئلة المقالية' : null
+      input.language !== 'en' ? 'إجابات الأسئلة المقالية' : null,
+      palette
     );
-    pm.cursorY += 34;
+    pm.cursorY += 36;
 
     for (const item of input.shortItems) {
       const cardH = renderShortCard(
@@ -1257,6 +1444,7 @@ function drawAnswerKeyPages(
         item.question,
         input.language,
         'with-answers',
+        palette,
         true
       );
       pm.ensureSpace(cardH);
@@ -1269,6 +1457,7 @@ function drawAnswerKeyPages(
         item.question,
         input.language,
         'with-answers',
+        palette,
         false
       );
       pm.cursorY += cardH + 8;
@@ -1303,8 +1492,9 @@ export async function generateQuestionsPdf(
     throw new Error('Canvas 2D context is not available in this browser.');
   }
 
-  const pm = new CanvasPageManager();
-  pm.cursorY = drawDocumentHeader(pm.getCtx(), measureCtx, pm.cursorY, input);
+  const palette = getPalette(input.accent);
+  const pm = new CanvasPageManager(palette);
+  pm.cursorY = drawDocumentHeader(pm.getCtx(), measureCtx, pm.cursorY, input, palette);
 
   // Part 1: MCQ
   if (input.mcqItems.length > 0) {
@@ -1317,16 +1507,18 @@ export async function generateQuestionsPdf(
       input.language,
       input.mode,
       input.mcqOrderMap,
+      palette,
       true
     );
-    pm.ensureSpace(36 + Math.min(firstH, 240));
+    pm.ensureSpace(38 + Math.min(firstH, 240));
     drawSectionBanner(
       pm.getCtx(),
       pm.cursorY,
       `Part 1: Multiple Choice (${input.mcqItems.length})`,
-      input.language !== 'en' ? `أسئلة الاختيار من متعدد (${input.mcqItems.length})` : null
+      input.language !== 'en' ? `أسئلة الاختيار من متعدد (${input.mcqItems.length})` : null,
+      palette
     );
-    pm.cursorY += 34;
+    pm.cursorY += 36;
 
     for (const item of input.mcqItems) {
       const h = renderMcqCard(
@@ -1338,6 +1530,7 @@ export async function generateQuestionsPdf(
         input.language,
         input.mode,
         input.mcqOrderMap,
+        palette,
         true
       );
       pm.ensureSpace(h);
@@ -1350,6 +1543,7 @@ export async function generateQuestionsPdf(
         input.language,
         input.mode,
         input.mcqOrderMap,
+        palette,
         false
       );
       pm.cursorY += h + 8;
@@ -1367,17 +1561,19 @@ export async function generateQuestionsPdf(
       input.tfItems[0].question,
       input.language,
       input.mode,
+      palette,
       true
     );
-    pm.ensureSpace(36 + Math.min(firstH, 160));
+    pm.ensureSpace(38 + Math.min(firstH, 160));
     const partNum = input.mcqItems.length > 0 ? 2 : 1;
     drawSectionBanner(
       pm.getCtx(),
       pm.cursorY,
       `Part ${partNum}: True / False (${input.tfItems.length})`,
-      input.language !== 'en' ? `أسئلة صح وخطأ (${input.tfItems.length})` : null
+      input.language !== 'en' ? `أسئلة صح وخطأ (${input.tfItems.length})` : null,
+      palette
     );
-    pm.cursorY += 34;
+    pm.cursorY += 36;
 
     for (const item of input.tfItems) {
       const h = renderTfCard(
@@ -1388,6 +1584,7 @@ export async function generateQuestionsPdf(
         item.question,
         input.language,
         input.mode,
+        palette,
         true
       );
       pm.ensureSpace(h);
@@ -1399,6 +1596,7 @@ export async function generateQuestionsPdf(
         item.question,
         input.language,
         input.mode,
+        palette,
         false
       );
       pm.cursorY += h + 7;
@@ -1416,17 +1614,19 @@ export async function generateQuestionsPdf(
       input.shortItems[0].question,
       input.language,
       input.mode,
+      palette,
       true
     );
-    pm.ensureSpace(36 + Math.min(firstH, 180));
+    pm.ensureSpace(38 + Math.min(firstH, 180));
     const partNum = (input.mcqItems.length > 0 ? 1 : 0) + (input.tfItems.length > 0 ? 1 : 0) + 1;
     drawSectionBanner(
       pm.getCtx(),
       pm.cursorY,
       `Part ${partNum}: Short Answer (${input.shortItems.length})`,
-      input.language !== 'en' ? `الأسئلة المقالية والتعاريف (${input.shortItems.length})` : null
+      input.language !== 'en' ? `الأسئلة المقالية والتعاريف (${input.shortItems.length})` : null,
+      palette
     );
-    pm.cursorY += 34;
+    pm.cursorY += 36;
 
     for (const item of input.shortItems) {
       const h = renderShortCard(
@@ -1437,6 +1637,7 @@ export async function generateQuestionsPdf(
         item.question,
         input.language,
         input.mode,
+        palette,
         true
       );
       pm.ensureSpace(h);
@@ -1448,6 +1649,7 @@ export async function generateQuestionsPdf(
         item.question,
         input.language,
         input.mode,
+        palette,
         false
       );
       pm.cursorY += h + 8;
@@ -1456,12 +1658,12 @@ export async function generateQuestionsPdf(
 
   // Optional Blank OMR Bubble Sheet Page
   if (input.mode === 'exam-blank' && input.includeBubbleSheet && input.mcqItems.length + input.tfItems.length > 0) {
-    drawBubbleSheetPages(pm, input);
+    drawBubbleSheetPages(pm, input, palette);
   }
 
   // Optional Answer Key Page
   if (input.mode === 'exam-blank' && input.includeAnswerKey) {
-    drawAnswerKeyPages(pm, measureCtx, input);
+    drawAnswerKeyPages(pm, measureCtx, input, palette);
   }
 
   const pageImages = pm.finishAndRelease();
@@ -1476,23 +1678,41 @@ export async function generateQuestionsPdf(
     compress: true,
   });
 
+  const [pr, pg, pb] = palette.rgbPrimary;
+  const [sr, sg, sb] = palette.rgbSecondary;
+
   for (let i = 0; i < totalPages; i++) {
     input.onProgress?.(i + 1, totalPages);
     if (i > 0) pdf.addPage('a4', 'portrait');
     pdf.addImage(pageImages[i], 'JPEG', 0, 0, 210, 297, `p${i}`, 'FAST');
 
-    // Crisp vector footer stamped directly in PDF layer (ASCII-safe for built-in Helvetica)
-    pdf.setDrawColor(203, 213, 225);
+    // Branded vector footer stamped directly in PDF layer (ASCII-safe for built-in Helvetica)
+    pdf.setDrawColor(216, 226, 238);
     pdf.setLineWidth(0.25);
-    pdf.line(10, 287.5, 200, 287.5);
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8);
-    pdf.setTextColor(100, 116, 139);
-    pdf.text('CST304 - Secured Network Final Bank', 10, 292, { align: 'left' });
+    pdf.line(10, 287.2, 200, 287.2);
+    pdf.setDrawColor(pr, pg, pb);
+    pdf.setLineWidth(0.65);
+    pdf.line(10, 287.2, 42, 287.2);
+    pdf.setDrawColor(sr, sg, sb);
+    pdf.line(168, 287.2, 200, 287.2);
+
     pdf.setFont('helvetica', 'bold');
-    pdf.text(`${i + 1} / ${totalPages}`, 105, 292, { align: 'center' });
+    pdf.setFontSize(7.6);
+    pdf.setTextColor(pr, pg, pb);
+    pdf.text('CST304 - Secured Network Final Bank', 10, 292.1, { align: 'left' });
+
+    // Branded center page number pill
+    pdf.setFillColor(pr, pg, pb);
+    pdf.roundedRect(96.5, 288.9, 17, 4.9, 1.5, 1.5, 'F');
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(255, 255, 255);
+    pdf.text(`${i + 1} / ${totalPages}`, 105, 292.25, { align: 'center' });
+
     pdf.setFont('helvetica', 'normal');
-    pdf.text('Made by Mohamed Emad', 200, 292, { align: 'right' });
+    pdf.setFontSize(7.6);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text('Made by Mohamed Emad', 200, 292.1, { align: 'right' });
 
     // Free encoded string slot promptly
     pageImages[i] = '';

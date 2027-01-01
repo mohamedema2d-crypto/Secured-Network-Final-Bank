@@ -25,7 +25,12 @@ import type {
   TFQuestion,
 } from '../types';
 import { shuffleArray } from '../utils/examLogic';
-import { generateQuestionsPdf, type GeneratedPdfResult } from '../utils/pdfExport';
+import {
+  generateQuestionsPdf,
+  resolveSiteAccent,
+  type GeneratedPdfResult,
+  type PdfAccentKey,
+} from '../utils/pdfExport';
 import { loadQuizPrefs } from '../utils/storage';
 
 export interface PrintSectionPreset {
@@ -182,6 +187,7 @@ export function PrintPdfModal({
 
   const [pdfMode, setPdfMode] = useState<PdfMode>('with-answers');
   const [printLang, setPrintLang] = useState<LanguageMode>(language);
+  const [pdfAccent, setPdfAccent] = useState<PdfAccentKey>(() => resolveSiteAccent());
   const [shuffleChoices, setShuffleChoices] = useState<boolean>(
     () => loadQuizPrefs().shuffleOptions
   );
@@ -230,6 +236,7 @@ export function PrintPdfModal({
     setMistakesOnly(Boolean(preset.mistakesOnly));
     setUseCustomIds(Boolean(preset.customIds?.length));
     setPrintLang(language);
+    setPdfAccent(resolveSiteAccent());
     setShuffleChoices(loadQuizPrefs().shuffleOptions);
     setShuffleSeed((s) => s + 1);
     revokeGeneratedUrl(null);
@@ -271,6 +278,7 @@ export function PrintPdfModal({
     useCustomIds,
     pdfMode,
     printLang,
+    pdfAccent,
     shuffleChoices,
     shuffleSeed,
     includeBubbleSheet,
@@ -383,6 +391,7 @@ export function PrintPdfModal({
         titleAr: heading.ar,
         language: printLang,
         mode: pdfMode,
+        accent: pdfAccent,
         mcqItems,
         tfItems,
         shortItems,
@@ -1211,6 +1220,42 @@ export function PrintPdfModal({
                     >
                       {lbl}
                     </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  dir={language !== 'en' ? 'rtl' : 'ltr'}
+                  className={`text-xs font-bold text-[var(--text-secondary)] ${
+                    language !== 'en' ? 'font-arabic' : ''
+                  }`}
+                >
+                  {language !== 'en' ? 'لون الملف' : 'PDF Accent Color'}
+                </span>
+                <div className="flex items-center gap-2">
+                  {(
+                    [
+                      ['cobalt', '#1D4ED8', language !== 'en' ? 'أزرق ملكي' : 'Royal Blue'],
+                      ['emerald', '#059669', language !== 'en' ? 'زمردي' : 'Emerald'],
+                      ['indigo', '#4338CA', language !== 'en' ? 'نيلي' : 'Indigo'],
+                      ['amber', '#C2410C', language !== 'en' ? 'نحاسي' : 'Amber'],
+                    ] as const
+                  ).map(([val, hex, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setPdfAccent(val)}
+                      aria-label={label}
+                      aria-pressed={pdfAccent === val}
+                      title={label}
+                      className={`h-6 w-6 rounded-full cursor-pointer transition-transform ${
+                        pdfAccent === val
+                          ? 'ring-2 ring-offset-2 ring-[var(--text-primary)] ring-offset-[var(--bg-surface)] scale-110'
+                          : 'opacity-70 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
                   ))}
                 </div>
               </div>
